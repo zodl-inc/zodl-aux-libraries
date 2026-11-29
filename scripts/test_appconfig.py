@@ -161,7 +161,23 @@ class RealSchemaTest(unittest.TestCase):
             self.assertNotIn(bad, r.stderr)
             self.assertFalse(os.path.exists(self.kt))
 
-    def test_all_twelve_values_are_required(self):
+    def test_the_independent_relays_follow_the_digest_rule(self):
+        name = "APP_CONFIG_OHTTP_INDEPENDENT_RELAY_URL_SHA256"
+        for bad in ("abcd1234", "A" * 64, "a" * 64 + ","):
+            r = run_generator(ROOT, dict(swift_values.EXAMPLE_VALUES, **{name: bad}), "kotlin", self.out)
+            self.assertNotEqual(r.returncode, 0, repr(bad))
+            self.assertIn(name, r.stderr)
+            self.assertNotIn(bad, r.stderr)
+            self.assertFalse(os.path.exists(self.kt))
+
+    def test_the_independent_relays_are_required(self):
+        name = "APP_CONFIG_OHTTP_INDEPENDENT_RELAY_URL_SHA256"
+        env = {n: v for n, v in swift_values.EXAMPLE_VALUES.items() if n != name}
+        r = run_generator(ROOT, env, "kotlin", self.out)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(name, r.stderr)
+
+    def test_all_twelve_network_values_are_required(self):
         env = {n: v for n, v in swift_values.EXAMPLE_VALUES.items() if not n.endswith("_TESTNET")}
         r = run_generator(ROOT, env, "kotlin", self.out)
         self.assertNotEqual(r.returncode, 0)

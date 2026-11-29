@@ -18,7 +18,7 @@
 # Usage: scripts/verify_release_package.sh PATH/TO/ZodlAppConfig.xcframework
 #
 # Assembles the release form of the package around the given XCFramework and uses it as an app would:
-# a consumer compares the package's values with the twelve APP_CONFIG_OHTTP_* and the APP_CONFIG_NEAR_FEE_RECIPIENT of the environment, then builds and links
+# a consumer compares the package's values with the thirteen APP_CONFIG_OHTTP_* and the APP_CONFIG_NEAR_FEE_RECIPIENT of the environment, then builds and links
 # for iOS, the iOS Simulator and macOS (arm64). It prints names only, never a value.
 set -euo pipefail
 
@@ -70,6 +70,12 @@ func differences(_ network: String, _ values: AppConfig.Ohttp.NetworkValues?) ->
     }
 }
 
+func sharedDifferences() -> [String] {
+    let name = "APP_CONFIG_OHTTP_INDEPENDENT_RELAY_URL_SHA256"
+    let expected = ProcessInfo.processInfo.environment[name] ?? ""
+    return !expected.isEmpty && AppConfig.Ohttp.independentRelayURLSHA256 == expected ? [] : [name]
+}
+
 func nearDifferences() -> [String] {
     let name = "APP_CONFIG_NEAR_FEE_RECIPIENT"
     let expected = ProcessInfo.processInfo.environment[name] ?? ""
@@ -77,7 +83,7 @@ func nearDifferences() -> [String] {
 }
 
 let differing = differences("MAINNET", AppConfig.Ohttp.mainnet) + differences("TESTNET", AppConfig.Ohttp.testnet)
-    + nearDifferences()
+    + sharedDifferences() + nearDifferences()
 if differing.isEmpty {
     print("values match")
 } else {
@@ -91,6 +97,10 @@ import ZodlAppConfig
 
 public func hasMainnetValues() -> Bool {
     AppConfig.Ohttp.mainnet != nil
+}
+
+public func hasIndependentRelays() -> Bool {
+    AppConfig.Ohttp.independentRelayURLSHA256 != nil
 }
 
 public func hasNearFeeRecipient() -> Bool {

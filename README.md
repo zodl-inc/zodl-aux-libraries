@@ -1,8 +1,9 @@
 # Zodl app config
 
 Tiny package, published for both platforms from one CI run, that carries build-time configuration for the Zodl apps:
-today two groups: `ohttp`, with 12 values (gateway host, relay URL, keys DNS name, signing public key, relay list
-and relay weights public key, for mainnet and testnet; all 12 are required), and `near`, with 1 value (`FEE_RECIPIENT`, required). There is no runtime code besides
+today two groups: `ohttp`, with 13 values (gateway host, relay URL, keys DNS name, signing public key, relay list
+and relay weights public key, for mainnet and testnet, and one list of independent relays for both networks; all 13
+are required), and `near`, with 1 value (`FEE_RECIPIENT`, required). There is no runtime code besides
 the Swift decoder. The repository holds code and names only; the values exist only in the published artifacts.
 
 - Android: Maven artifact `com.zodl.android:app-config` on Maven Central, so public F-Droid (which only accepts
@@ -33,6 +34,7 @@ variable, never the value.
 import com.zodl.appconfig.AppConfig
 
 AppConfig.Ohttp.GATEWAY_HOST_MAINNET // also RELAY_URL_, KEYS_DNS_NAME_, SIGNING_PUBKEY_, RELAY_URLS_, RELAY_WEIGHTS_PUBKEY_ for _MAINNET and _TESTNET
+AppConfig.Ohttp.INDEPENDENT_RELAY_URL_SHA256
 AppConfig.Near.FEE_RECIPIENT
 ```
 
@@ -51,6 +53,15 @@ relay and only applies to exactly the configured list; see `docs/relay-weights.m
 of this package carries a key for both networks. The key must differ from `SIGNING_PUBKEY_<NETWORK>` and from the other
 network's signing and relay weights keys.
 
+`INDEPENDENT_RELAY_URL_SHA256` lists the relays that are operated independently of the gateway, for both networks:
+the SHA-256 digests (64 lower-case hex digits) of the exact relay URL strings, separated by `,` (at least one, at most
+32, no digest twice). An app shows its connection as private only when every relay it uses for the gateway has its
+digest in this list; an unlisted relay, or an empty or malformed list in a build, means not private. The list holds
+digests, not URLs, so it names no relay. It has its own source value, set apart from the relay lists on purpose: a
+test build whose relay list holds another relay (a relay simulator, say) still gets the production list, and the app
+then shows that relay as not independent. Changing a relay list does not change this list; add a relay's digest here
+only once that relay is known to be independent.
+
 ## Swift package
 Product `ZodlAppConfig`, for iOS 16 and macOS 14, arm64 only (devices, the simulator on Apple silicon, and Mac).
 
@@ -59,6 +70,7 @@ import ZodlAppConfig
 
 AppConfig.Ohttp.mainnet // AppConfig.Ohttp.NetworkValues?: gatewayHost, relayURL, keysDNSName, signingPublicKey, relayURLs, relayWeightsPublicKey
 AppConfig.Ohttp.testnet
+AppConfig.Ohttp.independentRelayURLSHA256 // String?: INDEPENDENT_RELAY_URL_SHA256; nil in a build of main
 AppConfig.Near.feeRecipient // String?: the NEAR account that receives the app fee; nil in a build of main
 ```
 
@@ -68,10 +80,10 @@ Pin an exact release version, never a branch:
 .package(url: "https://github.com/zodl-inc/zodl-aux-libraries", exact: "X.Y.Z")
 ```
 
-- A release tag holds one binary target. Its XCFramework carries the thirteen values XOR-encoded, so none appears as plain
+- A release tag holds one binary target. Its XCFramework carries the fourteen values XOR-encoded, so none appears as plain
   text in the binary or in an app. Every release carries both networks.
 - `main` holds no values. `Sources/ZodlAppConfig/EncodedValues.generated.swift` is committed in its form without
-  values, so a build of `main` returns nil for both networks and for the near value. `python3 scripts/swift_values.py generate --mode example`
+  values, so a build of `main` returns nil for both networks, the independent relays and the near value. `python3 scripts/swift_values.py generate --mode example`
   writes public example values for local tests, and `--mode none` restores the committed form.
 - Xcode rule: a release works with the Xcode that built it and with every newer one. `.xcode-version` names the Xcode
   the workflows build with. Raise it on purpose, and never above the Xcode the apps are built with.
@@ -79,10 +91,11 @@ Pin an exact release version, never a branch:
 ## Release
 Manual `Publish` workflow on `main` with the input `version` (`X.Y.Z`). It must equal `VERSION_NAME` in
 `gradle.properties`, so bump that file first, in a pull request. The workflow runs in the environment `release`
-(limited to `main`, set up in `zodl-inc/github-config`). The 13 values and the Maven credentials are read from AWS by
+(limited to `main`, set up in `zodl-inc/github-config`). The 14 values and the Maven credentials are read from AWS by
 `zodl-inc/actions/aws-secrets`; nothing is stored on GitHub. In that environment the values are named
-`APP_CONFIG_OHTTP_<KEY>`, for example `APP_CONFIG_OHTTP_RELAY_URL_MAINNET`, and the near value is
-`APP_CONFIG_NEAR_FEE_RECIPIENT`. All thirteen values live in the release environment's own container
+`APP_CONFIG_OHTTP_<KEY>`, for example `APP_CONFIG_OHTTP_RELAY_URL_MAINNET` and
+`APP_CONFIG_OHTTP_INDEPENDENT_RELAY_URL_SHA256`, and the near value is
+`APP_CONFIG_NEAR_FEE_RECIPIENT`. All fourteen values live in the release environment's own container
 `/github/zodl-aux-libraries/env/release`. Each is set with github-config's
 `scripts/secret-set.py zodl-aux-libraries/env/release NAME` (plain value from stdin, no trailing newline). Three jobs
 run in order:
@@ -122,14 +135,15 @@ If `publish-ios` fails after `publish-android` succeeded:
    `scripts/swift_values.py` (names and rules), `scripts/appconfig.py` (a new group's rule needs its own branch in
    `values()`), `scripts/test_workflows.py` (it keeps its own name list), the Swift API in
    `Sources/ZodlAppConfig/AppConfig.swift`, the name lists of `publish.yml` and `scripts/verify_release_package.sh`;
-   a new `ohttp` key is also a `FIELDS` entry in `swift_values.py` and, in `AppConfig.swift`, a `NetworkValues`
-   property with an init argument that has a default (so existing callers compile) and one more decoded value per
-   network;
+   a new per-network `ohttp` key is also a `FIELDS` entry in `swift_values.py` and, in `AppConfig.swift`, a
+   `NetworkValues` property with an init argument that has a default (so existing callers compile) and one more
+   decoded value per network; an `ohttp` key of no network is an `OHTTP_SHARED_NAMES` entry, encoded in
+   `EncodedValues.ohttpShared`;
    the tests fail while the schema and `swift_values.ALL_NAMES` differ. Then
    `python3 scripts/swift_values.py generate --mode none` keeps the committed Swift file in its form without values.
 2. List `APP_CONFIG_<GROUP>_<KEY>` under `repos.zodl-aux-libraries.environments.release` in github-config's
    `secrets/secrets.yaml`, then set its value with `scripts/secret-set.py zodl-aux-libraries/env/release NAME`
-   (external mappings are invisible to aws-secrets for this repo). The Swift jobs of `publish.yml` list the thirteen
+   (external mappings are invisible to aws-secrets for this repo). The Swift jobs of `publish.yml` list the fourteen
    `ohttp` and `near` names themselves.
 3. Bump `VERSION_NAME` in `gradle.properties`, merge, run `Publish`, then bump the version in the apps.
 

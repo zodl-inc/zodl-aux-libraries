@@ -17,7 +17,8 @@
         "KEYS_DNS_NAME_TESTNET",
         "SIGNING_PUBKEY_TESTNET",
         "RELAY_URLS_TESTNET",
-        "RELAY_WEIGHTS_PUBKEY_TESTNET"
+        "RELAY_WEIGHTS_PUBKEY_TESTNET",
+        "INDEPENDENT_RELAY_URL_SHA256"
       ]
     },
     "near": {
