@@ -56,6 +56,7 @@ jobs:
             APP_CONFIG_OHTTP_SIGNING_PUBKEY_TESTNET
             APP_CONFIG_OHTTP_RELAY_URLS_TESTNET
             APP_CONFIG_OHTTP_RELAY_WEIGHTS_PUBKEY_TESTNET
+            APP_CONFIG_OHTTP_INDEPENDENT_RELAY_URL_SHA256
             APP_CONFIG_NEAR_FEE_RECIPIENT
       - name: The values also pass the Android rules (writes only to the runner's temp directory)
         run: python3 scripts/appconfig.py kotlin "$RUNNER_TEMP/android-check" && rm -rf "$RUNNER_TEMP/android-check"
@@ -171,6 +172,7 @@ jobs:
             APP_CONFIG_OHTTP_SIGNING_PUBKEY_TESTNET
             APP_CONFIG_OHTTP_RELAY_URLS_TESTNET
             APP_CONFIG_OHTTP_RELAY_WEIGHTS_PUBKEY_TESTNET
+            APP_CONFIG_OHTTP_INDEPENDENT_RELAY_URL_SHA256
             APP_CONFIG_NEAR_FEE_RECIPIENT
             RELEASE_BOT_APP_KEY
           vars: |
