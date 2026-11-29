@@ -78,6 +78,38 @@ import Testing
     }
 }
 
+@Suite struct IndependentRelaysTests {
+    let key: [UInt8] = (0..<32).map { UInt8(0xA0 + $0) }
+    let list = "5a5daa0d24d01f5a185ee4ac5481b478c94e57b412750b7a2542f32d5c68f6ac,"
+        + "8c952d9c9f8edb3de2bc3bcc03e6d5f4fdfe68a7ea2aceeb78c3b186ccd0b84c"
+
+    func encoded(_ value: String) -> [UInt8] {
+        value.utf8.enumerated().map { index, byte in byte ^ key[index % key.count] }
+    }
+
+    @Test func decodeRoundTripsTheList() {
+        #expect(AppConfig.Ohttp.decodeShared(key: key, value: [encoded(list)]) == list)
+    }
+
+    @Test func decodeReturnsNilForAnAbsentValue() {
+        #expect(AppConfig.Ohttp.decodeShared(key: key, value: nil) == nil)
+    }
+
+    @Test func decodeReturnsNilForTheWrongNumberOfValues() {
+        let one = encoded(list)
+        #expect(AppConfig.Ohttp.decodeShared(key: key, value: []) == nil)
+        #expect(AppConfig.Ohttp.decodeShared(key: key, value: [one, one]) == nil)
+    }
+
+    @Test func decodeReturnsNilForAValueThatIsNotUTF8() {
+        #expect(AppConfig.Ohttp.decodeShared(key: key, value: [[0xFF ^ key[0]]]) == nil)
+    }
+
+    @Test func decodeReturnsNilWithoutAKey() {
+        #expect(AppConfig.Ohttp.decodeShared(key: [], value: [encoded(list)]) == nil)
+    }
+}
+
 @Suite struct NearTests {
     let key: [UInt8] = (0..<32).map { UInt8(0xA0 + $0) }
 

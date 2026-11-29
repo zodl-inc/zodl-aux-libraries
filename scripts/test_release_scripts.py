@@ -204,6 +204,14 @@ class VerifyReleasePackageTest(unittest.TestCase):
         statement = text[text.index(lines[0]):].split("if differing.isEmpty", 1)[0]
         self.assertIn("nearDifferences()", statement)
 
+    def test_the_consumer_also_compares_the_independent_relays(self):
+        text = (SCRIPTS / "verify_release_package.sh").read_text()
+        self.assertIn("AppConfig.Ohttp.independentRelayURLSHA256", text)
+        self.assertIn('"APP_CONFIG_OHTTP_INDEPENDENT_RELAY_URL_SHA256"', text)
+        lines = [line for line in text.splitlines() if line.startswith("let differing")]
+        statement = text[text.index(lines[0]):].split("if differing.isEmpty", 1)[0]
+        self.assertIn("sharedDifferences()", statement)
+
 
 class CheckVersionTest(unittest.TestCase):
     def setUp(self):

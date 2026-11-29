@@ -79,6 +79,26 @@ public enum AppConfig {
                 relayWeightsPublicKey: values[5]
             )
         }
+
+        /// The relays that count as independent of the gateway operator, for both networks: the SHA-256 digests
+        /// (64 lower-case hex digits) of the exact relay URLs, separated by `,`. An app shows a connection as private
+        /// only when every relay it uses is listed. The list has a source of its own, not derived from the relay lists,
+        /// so a build whose relay list holds another relay (a test relay, say) still gets this list and shows that relay
+        /// as not independent. Nil in a build of `main`.
+        public static let independentRelayURLSHA256: String? = decodeShared(
+            key: EncodedValues.key,
+            value: EncodedValues.ohttpShared
+        )
+
+        /// Decodes the ohttp value of no network as `scripts/swift_values.py` writes it: exactly one value, its UTF-8
+        /// bytes XORed with the key, byte `i` with `key[i % key.count]`. Nil when the value is absent, the key is empty,
+        /// there is not exactly one value, or the value does not decode to UTF-8.
+        static func decodeShared(key: [UInt8], value: [[UInt8]]?) -> String? {
+            guard let value, value.count == 1, !key.isEmpty else {
+                return nil
+            }
+            return String(bytes: value[0].enumerated().map { index, byte in byte ^ key[index % key.count] }, encoding: .utf8)
+        }
     }
 
     /// The near group. A release carries the fee recipient; a build of `main` carries none.
