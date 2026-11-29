@@ -29,6 +29,8 @@ import swift_values  # noqa: E402
 
 EXAMPLE = swift_values.EXAMPLE_VALUES
 NAMES = swift_values.NAMES
+OHTTP_NAMES = swift_values.OHTTP_NAMES
+INDEPENDENT = "APP_CONFIG_OHTTP_INDEPENDENT_RELAY_URL_SHA256"
 ALL_NAMES = swift_values.ALL_NAMES
 NEAR = "APP_CONFIG_NEAR_FEE_RECIPIENT"
 
@@ -49,10 +51,10 @@ class ValidateTest(unittest.TestCase):
         self.assertEqual(swift_values.validate_release(EXAMPLE), [])
 
     def test_ohttp_validate_ignores_the_near_value(self):
-        self.assertEqual(swift_values.validate({n: EXAMPLE[n] for n in NAMES}), [])
+        self.assertEqual(swift_values.validate({n: EXAMPLE[n] for n in OHTTP_NAMES}), [])
 
     def test_each_missing_value_is_named(self):
-        for name in NAMES:
+        for name in OHTTP_NAMES:
             values = {n: v for n, v in EXAMPLE.items() if n != name}
             problems = swift_values.validate(values)
             self.assertEqual(len(problems), 1, name)
@@ -146,6 +148,33 @@ class ValidateTest(unittest.TestCase):
         self.assertIn("APP_CONFIG_OHTTP_RELAY_URL_MAINNET", problems[0][1])
 
 
+class IndependentRelaysRuleTest(unittest.TestCase):
+    def test_the_example_list_holds_the_digests_of_the_example_relays(self):
+        relays = []
+        for network in ("MAINNET", "TESTNET"):
+            relays += swift_values.relay_list(EXAMPLE["APP_CONFIG_OHTTP_RELAY_URLS_%s" % network])
+        digests = [hashlib.sha256(url.encode("utf-8")).hexdigest() for url in relays]
+        self.assertEqual(EXAMPLE[INDEPENDENT].split(","), digests)
+
+    def test_accepts_one_to_thirty_two_digests(self):
+        for value in ["a" * 64, ",".join("%064x" % i for i in range(32)), "0123456789abcdef" * 4]:
+            self.assertEqual(swift_values.validate({**EXAMPLE, INDEPENDENT: value}), [], value)
+
+    def test_rejects_malformed_lists_without_printing_them(self):
+        digest = "ab" * 32
+        for value in [digest.upper(), digest[:-1], digest + "0", digest + ",", "," + digest, digest + ",," + digest,
+                      digest + "," + digest, digest + ", " + digest, " " + digest, digest + "\n",
+                      ",".join("%064x" % i for i in range(33)), "https://relay-mainnet.example/relay"]:
+            problems = swift_values.validate({**EXAMPLE, INDEPENDENT: value})
+            self.assertEqual([p[0] for p in problems], [INDEPENDENT], value)
+            self.assertNotIn(digest, problems[0][1])
+            self.assertNotIn("example", problems[0][1])
+
+    def test_missing_independent_relays_are_named(self):
+        problems = swift_values.validate({n: v for n, v in EXAMPLE.items() if n != INDEPENDENT})
+        self.assertEqual(problems, [(INDEPENDENT, "missing (a release needs all thirteen ohttp values)")])
+
+
 class NearRuleTest(unittest.TestCase):
     def test_accepts_implicit_and_named_accounts(self):
         for value in ["d7" * 32, "a" * 64, "fee-recipient.example", "zodl.near", "a_b-c.d", "ab"]:
@@ -182,11 +211,11 @@ def parse_arrays(source):
 
 
 class EncodeTest(unittest.TestCase):
-    def test_encode_round_trips_all_thirteen_in_order(self):
+    def test_encode_round_trips_all_fourteen_in_order(self):
         source = swift_values.encode(EXAMPLE)
         arrays = parse_arrays(source)
         key, rest = arrays[0], arrays[1:]
-        self.assertEqual(len(rest), 13)
+        self.assertEqual(len(rest), 14)
         decoded = [bytes(b ^ key[i % len(key)] for i, b in enumerate(array)).decode("utf-8") for array in rest]
         self.assertEqual(decoded, [EXAMPLE[name] for name in ALL_NAMES])
         for value in EXAMPLE.values():
@@ -208,6 +237,7 @@ class EncodeTest(unittest.TestCase):
             "    static let key: [UInt8] = []",
             "    static let mainnet: [[UInt8]]? = nil",
             "    static let testnet: [[UInt8]]? = nil",
+            "    static let ohttpShared: [[UInt8]]? = nil",
             "    static let near: [[UInt8]]? = nil",
             "}",
         ]) + "\n")
@@ -265,7 +295,7 @@ class CommandTest(unittest.TestCase):
         with open(self.output, encoding="utf-8") as handle:
             self.assertEqual(handle.read(), swift_values.encode(None))
 
-    def test_example_env_prints_the_thirteen_exports(self):
+    def test_example_env_prints_the_fourteen_exports(self):
         result = run(["example-env"], {})
         self.assertEqual(result.returncode, 0)
         self.assertEqual(result.stdout.splitlines(), ["export %s='%s'" % (name, EXAMPLE[name]) for name in ALL_NAMES])
