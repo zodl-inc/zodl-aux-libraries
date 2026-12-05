@@ -15,7 +15,8 @@
 #
 # Commercial licensing: see COMMERCIAL-LICENSE.md.
 
-"""Validate the values of the ohttp group (thirteen) and the near group (one) and write them XOR-encoded into one generated Swift file.
+"""Validate the values of the ohttp group (thirteen required, fourteen optional) and the near group (one) and write them
+XOR-encoded into one generated Swift file.
 
 Commands:
   generate --mode release|example|none [--output PATH]
@@ -33,7 +34,20 @@ import tempfile
 
 NETWORKS = ("MAINNET", "TESTNET")
 FIELDS = ("GATEWAY_HOST", "RELAY_URL", "KEYS_DNS_NAME", "SIGNING_PUBKEY", "RELAY_URLS", "RELAY_WEIGHTS_PUBKEY")
-NAMES = ["APP_CONFIG_OHTTP_%s_%s" % (field, network) for network in NETWORKS for field in FIELDS]
+# Optional per-network values of the post-quantum path (version 2 signed key configuration, anti-rollback floors and
+# the ML-DSA-87 relay weights key). Empty means absent; when one is set, the network needs the current key pair.
+PQ_FIELDS = (
+    "SIGNING_PUBKEY_V2_ED25519",
+    "SIGNING_PUBKEY_PQ",
+    "SIGNING_PUBKEY_V2_ED25519_NEXT",
+    "SIGNING_PUBKEY_PQ_NEXT",
+    "MIN_SIGNING_GENERATION",
+    "PQ_FLOOR",
+    "RELAY_WEIGHTS_PUBKEY_PQ",
+)
+NETWORK_FIELDS = FIELDS + PQ_FIELDS
+NAMES = ["APP_CONFIG_OHTTP_%s_%s" % (field, network) for network in NETWORKS for field in NETWORK_FIELDS]
+OPTIONAL_NAMES = ["APP_CONFIG_OHTTP_%s_%s" % (field, network) for network in NETWORKS for field in PQ_FIELDS]
 # ohttp values of no network: one value for both networks.
 OHTTP_SHARED_NAMES = ["APP_CONFIG_OHTTP_INDEPENDENT_RELAY_URL_SHA256"]
 OHTTP_NAMES = NAMES + OHTTP_SHARED_NAMES
@@ -68,6 +82,39 @@ EXAMPLE_VALUES = {
     ),
     "APP_CONFIG_NEAR_FEE_RECIPIENT": "fee-recipient.example",
 }
+
+
+def example_hex(label, size):
+    """Public example bytes of the given size, as lower-case hex: SHA-256 in counter mode over a label."""
+    out = b""
+    counter = 0
+    while len(out) < size:
+        out += hashlib.sha256(b"zodl-app-config example %s %d" % (label.encode("ascii"), counter)).digest()
+        counter += 1
+    return out[:size].hex()
+
+
+# Valid Ed25519 points (not of small order); the post-quantum keys are example bytes of the right size only.
+EXAMPLE_V2_ED25519 = {
+    "MAINNET": ("3b5573cec3ef8a49b573f9c0138ccb021df05b1419540c9a0a48296e9ccfed52",
+                "efae019a82a4fa372b3d476f51cc8bedb2122d6c29eac9781cbe5f0287435b5b"),
+    "TESTNET": ("d70ff73a5be782cca03c319ddb5f868cd90daef00ba8c8c9d80bf9d0db9cfc44",
+                "7ada6c5af9a8710fbcd2ad5146382356016237435f9d1160b1b77bbe92087269"),
+}
+for _network in NETWORKS:
+    _current, _next = EXAMPLE_V2_ED25519[_network]
+    _lower = _network.lower()
+    EXAMPLE_VALUES.update({
+        "APP_CONFIG_OHTTP_SIGNING_PUBKEY_V2_ED25519_%s" % _network: "ed25519:1:" + _current,
+        "APP_CONFIG_OHTTP_SIGNING_PUBKEY_PQ_%s" % _network: "slh-dsa-sha2-256s:1:" + example_hex("slh " + _lower, 64),
+        "APP_CONFIG_OHTTP_SIGNING_PUBKEY_V2_ED25519_NEXT_%s" % _network: "ed25519:2:" + _next,
+        "APP_CONFIG_OHTTP_SIGNING_PUBKEY_PQ_NEXT_%s" % _network: (
+            "slh-dsa-sha2-256s:2:" + example_hex("slh next " + _lower, 64)),
+        "APP_CONFIG_OHTTP_MIN_SIGNING_GENERATION_%s" % _network: "1",
+        "APP_CONFIG_OHTTP_PQ_FLOOR_%s" % _network: "pq1",
+        "APP_CONFIG_OHTTP_RELAY_WEIGHTS_PUBKEY_PQ_%s" % _network: "ml-dsa-87:1:" + example_hex("mldsa " + _lower, 2592),
+    })
+del _network, _current, _next, _lower
 
 
 # MARK: Validation
@@ -234,10 +281,55 @@ def signing_key_rule_problem(value):
     return None
 
 
+# The post-quantum keys: <algorithm>:<generation>:<raw public key as lower-case hex>.
+TAGGED_KEYS = {
+    "SIGNING_PUBKEY_V2_ED25519": ("ed25519", 32),
+    "SIGNING_PUBKEY_V2_ED25519_NEXT": ("ed25519", 32),
+    "SIGNING_PUBKEY_PQ": ("slh-dsa-sha2-256s", 64),
+    "SIGNING_PUBKEY_PQ_NEXT": ("slh-dsa-sha2-256s", 64),
+    "RELAY_WEIGHTS_PUBKEY_PQ": ("ml-dsa-87", 2592),
+}
+GENERATION = re.compile(r"0|[1-9][0-9]{0,19}")
+MAX_GENERATION = 2 ** 64 - 1
+PQ_FLOORS = ("none", "pq1")
+
+
+def generation_of(text):
+    """The generation as an integer: a decimal number without leading zeros, at most 2^64 - 1. None otherwise."""
+    if GENERATION.fullmatch(text) and int(text) <= MAX_GENERATION:
+        return int(text)
+    return None
+
+
+def tagged_key(value):
+    """(algorithm, generation, hex) of a tagged key, or None when it does not have that form."""
+    parts = value.split(":")
+    if len(parts) != 3 or generation_of(parts[1]) is None or not re.fullmatch(r"[0-9a-f]+", parts[2]):
+        return None
+    return parts[0], generation_of(parts[1]), parts[2]
+
+
+def tagged_key_rule_problem(field, value):
+    algorithm, size = TAGGED_KEYS[field]
+    rule = "must be %s:<generation>:<%d lower-case hex digits>, the generation decimal" % (algorithm, size * 2)
+    key = tagged_key(value)
+    if key is None or key[0] != algorithm or len(key[2]) != size * 2:
+        return rule
+    if algorithm == "ed25519" and signing_key_rule_problem(key[2]):
+        return "must hold a valid Ed25519 public key that is not a small-order point"
+    return None
+
+
 def problem_for(name, value):
     if name == "APP_CONFIG_OHTTP_INDEPENDENT_RELAY_URL_SHA256":
         return digest_list_rule_problem(value)
     field = name[len("APP_CONFIG_OHTTP_"):].rsplit("_", 1)[0]
+    if field in TAGGED_KEYS:
+        return tagged_key_rule_problem(field, value)
+    if field == "MIN_SIGNING_GENERATION":
+        return None if generation_of(value) is not None else "must be a decimal number (no leading zeros, at most 2^64 - 1)"
+    if field == "PQ_FLOOR":
+        return None if value in PQ_FLOORS else "must be none or pq1"
     if field in ("GATEWAY_HOST", "KEYS_DNS_NAME"):
         return host_rule_problem(value)
     if field == "RELAY_URL":
@@ -248,23 +340,80 @@ def problem_for(name, value):
     return signing_key_rule_problem(value)
 
 
+def compared_across_networks(name, value):
+    """The part of a value that must differ between the networks: a tagged key's raw key, nothing for a generation or
+    a floor, else the value itself."""
+    field = name[len("APP_CONFIG_OHTTP_"):].rsplit("_", 1)[0]
+    if field in ("MIN_SIGNING_GENERATION", "PQ_FLOOR"):
+        return None
+    if field in TAGGED_KEYS:
+        return value.rsplit(":", 1)[-1]
+    return value.lower()
+
+
+def post_quantum_problems(values, network):
+    """The rules between the optional post-quantum values of one network, for values that pass their own rule."""
+    def name(field):
+        return "APP_CONFIG_OHTTP_%s_%s" % (field, network)
+
+    def get(field):
+        value = values.get(name(field))
+        return value if value and not problem_for(name(field), value) else None
+
+    if not any(values.get(name(field)) for field in PQ_FIELDS):
+        return []
+    problems = []
+    pair = ("SIGNING_PUBKEY_V2_ED25519", "SIGNING_PUBKEY_PQ")
+    successor = ("SIGNING_PUBKEY_V2_ED25519_NEXT", "SIGNING_PUBKEY_PQ_NEXT")
+    for field in pair:
+        if not values.get(name(field)):
+            problems.append((name(field), "missing (required when another post-quantum value of %s is set)" % network))
+    current = [tagged_key(get(field))[1] for field in pair if get(field)]
+    if len(current) == 2 and current[0] != current[1]:
+        problems.append((name("SIGNING_PUBKEY_PQ"), "must have the generation of SIGNING_PUBKEY_V2_ED25519_%s" % network))
+    present = [field for field in successor if values.get(name(field))]
+    if len(present) == 1:
+        missing = successor[1] if present[0] == successor[0] else successor[0]
+        problems.append((name(missing), "missing (the successor pair is both keys or neither)"))
+    following = [tagged_key(get(field))[1] for field in successor if get(field)]
+    if len(following) == 2 and following[0] != following[1]:
+        problems.append((name("SIGNING_PUBKEY_PQ_NEXT"),
+                         "must have the generation of SIGNING_PUBKEY_V2_ED25519_NEXT_%s" % network))
+    if current and following and following[0] == current[0]:
+        problems.append((name("SIGNING_PUBKEY_V2_ED25519_NEXT"), "must have another generation than the current pair"))
+    minimum = get("MIN_SIGNING_GENERATION")
+    if minimum is not None and current and int(minimum) > current[0]:
+        problems.append((name("MIN_SIGNING_GENERATION"), "must not exceed the generation of the current pair"))
+    return problems
+
+
 def validate(values):
-    """Return the problems of the ohttp group as (name, rule); empty when valid. All thirteen values are required."""
+    """Return the problems of the ohttp group as (name, rule); empty when valid. The thirteen values of
+    FIELDS and OHTTP_SHARED_NAMES are required, the fourteen of PQ_FIELDS optional."""
     problems = []
     for name in OHTTP_NAMES:
         value = values.get(name)
         if not value:
-            problems.append((name, "missing (a release needs all thirteen ohttp values)"))
+            if name not in OPTIONAL_NAMES:
+                problems.append((name, "missing (a release needs all thirteen required ohttp values)"))
             continue
         rule = problem_for(name, value)
         if rule:
             problems.append((name, rule))
-    count = len(FIELDS)
-    mainnet = {values[name].lower(): name for name in NAMES[:count] if values.get(name)}
+    for network in NETWORKS:
+        problems.extend(post_quantum_problems(values, network))
+    count = len(NETWORK_FIELDS)
+    mainnet = {}
+    for name in NAMES[:count]:
+        if values.get(name):
+            compared = compared_across_networks(name, values[name])
+            if compared is not None:
+                mainnet[compared] = name
     for name in NAMES[count:]:
         if not values.get(name):
             continue
-        other = mainnet.get(values[name].lower())
+        compared = compared_across_networks(name, values[name])
+        other = mainnet.get(compared) if compared is not None else None
         if other:
             problems.append((name, "must differ from every mainnet value (it equals %s)" % other))
     for network in NETWORKS:
@@ -348,7 +497,7 @@ def encode(values):
     lines = [HEADER.rstrip("\n"), "enum EncodedValues {", "    static let key: [UInt8] = " + array(key)]
     for index, network in enumerate(NETWORKS):
         lines.append("    static let %s: [[UInt8]]? = [" % network.lower())
-        count = len(FIELDS)
+        count = len(NETWORK_FIELDS)
         lines.extend("        %s," % array(xor(v)) for v in ordered[index * count:index * count + count])
         lines.append("    ]")
     lines.append("    static let ohttpShared: [[UInt8]]? = [")
@@ -396,7 +545,8 @@ def command_generate(args):
             for name, rule in problems:
                 print("error: %s: %s" % (name, rule), file=sys.stderr)
             return 1
-        content = encode(values)
+        # An optional value that is not set is encoded empty.
+        content = encode({name: values.get(name, "") for name in ALL_NAMES})
     write_if_changed(args.output, content)
     return 0
 
