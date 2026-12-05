@@ -22,8 +22,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS = ROOT / ".github" / "workflows"
-# TEMPORARY: head of zodl-inc/actions#1 (the optional input), until it is merged and tagged.
-AWS_ACTION = "zodl-inc/actions/aws-secrets@e2891612a1807f851e5ac33b44d667bd29e406d2"
+AWS_ACTION = "zodl-inc/actions/aws-secrets@7a9e31ad765f5f9a10c3de1be1549c6f6b1536aa"
 NAMES = [
     "APP_CONFIG_OHTTP_%s_%s" % (field, network)
     for network in ("MAINNET", "TESTNET")
