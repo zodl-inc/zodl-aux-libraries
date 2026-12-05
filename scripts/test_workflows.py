@@ -22,7 +22,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS = ROOT / ".github" / "workflows"
-AWS_ACTION = "zodl-inc/actions/aws-secrets@1089c3325c069e5cdd6ae5aa625006c850388c56"
+# TEMPORARY: head of zodl-inc/actions#1 (the optional input), until it is merged and tagged.
+AWS_ACTION = "zodl-inc/actions/aws-secrets@8caf02977b60457130271b875731797215bfe888"
 NAMES = [
     "APP_CONFIG_OHTTP_%s_%s" % (field, network)
     for network in ("MAINNET", "TESTNET")
@@ -139,25 +140,41 @@ class PublishWorkflowTest(unittest.TestCase):
                                capture_output=True, text=True, check=True).stdout.split()
         self.assertEqual(names, OPTIONAL_NAMES)
 
-    def test_every_job_reads_the_optional_values_in_a_step_that_may_fail(self):
+    def test_no_step_may_fail(self):
+        self.assertNotIn("continue-on-error", self.text)
+
+    def test_every_job_reads_the_optional_values_in_its_one_aws_step_marked_optional(self):
         for name in ("preflight", "publish-android", "publish-ios"):
             body = job(self.text, name)
             steps = body.split("\n      - ")
-            soft = [step for step in steps if "continue-on-error: true" in step]
-            self.assertEqual(len(soft), 1, name)
-            self.assertIn(AWS_ACTION, soft[0])
+            aws = [step for step in steps if AWS_ACTION in step]
+            self.assertEqual(len(aws), 1, name)
+            step = aws[0]
             if name == "publish-android":
-                self.assertIn("secrets: ${{ steps.names.outputs.optional }}", soft[0])
-                self.assertIn("python3 scripts/appconfig.py env-names --optional", body)
+                self.assertIn("secrets: ${{ steps.names.outputs.list }}", step)
+                self.assertIn("optional: ${{ steps.names.outputs.optional }}", step)
+                names_step = next(s for s in steps if "id: names" in s)
+                list_part = names_step.split('echo "optional<<EOF_NAMES"')[0]
+                self.assertIn("python3 scripts/appconfig.py env-names --optional", list_part)
+                self.assertIn("python3 scripts/appconfig.py env-names --optional",
+                              names_step.split('echo "optional<<EOF_NAMES"')[1])
             else:
-                for value_name in OPTIONAL_NAMES:
-                    self.assertIn(value_name, soft[0])
-            # The required values are read by a step that must succeed.
-            for step in steps:
-                if "continue-on-error" not in step and AWS_ACTION in step:
-                    for value_name in OPTIONAL_NAMES:
-                        self.assertNotIn(value_name, step)
-            self.assertLess(body.index(soft[0]), body.index("scripts/appconfig.py " + ("digest" if name == "publish-android" else "kotlin" if name == "preflight" else "digest")))
+                secrets = step.split("secrets: |")[1].split("optional: |")[0]
+                optional = step.split("optional: |")[1].split("vars: |")[0].split()
+                self.assertEqual(optional, OPTIONAL_NAMES, name)
+                for value_name in ALL_NAMES + OPTIONAL_NAMES:
+                    self.assertIn(value_name, secrets.split(), name)
+                for value_name in ALL_NAMES:
+                    self.assertNotIn(value_name, optional, name)
+
+    def test_every_job_prints_the_optional_summary_after_reading_and_before_using_the_values(self):
+        summary = "python3 scripts/swift_values.py optional-summary"
+        for name, first_use in (("preflight", "scripts/appconfig.py kotlin"), ("publish-android", "scripts/appconfig.py digest"),
+                                ("publish-ios", "scripts/appconfig.py digest")):
+            body = job(self.text, name)
+            self.assertEqual(body.count(summary), 1, name)
+            self.assertLess(body.index(AWS_ACTION), body.index(summary), name)
+            self.assertLess(body.index(summary), body.index(first_use), name)
 
     def test_preflight_also_applies_the_android_rules_and_ios_checks_the_android_digest(self):
         preflight = job(self.text, "preflight")

@@ -21,6 +21,9 @@ XOR-encoded into one generated Swift file.
 Commands:
   generate --mode release|example|none [--output PATH]
   example-env     print export lines for the public example values
+  optional-summary
+                  print which optional groups are set per network (names only) and check all values; fails on a
+                  partial group or any other problem (the Publish jobs run it after reading the values)
 
 Diagnostics go to stderr and never contain a value.
 """
@@ -35,7 +38,7 @@ import tempfile
 NETWORKS = ("MAINNET", "TESTNET")
 FIELDS = ("GATEWAY_HOST", "RELAY_URL", "KEYS_DNS_NAME", "SIGNING_PUBKEY", "RELAY_URLS", "RELAY_WEIGHTS_PUBKEY")
 # Optional per-network values of the post-quantum path (version 2 signed key configuration, anti-rollback floors and
-# the ML-DSA-87 relay weights key). Empty means absent; when one is set, the network needs the current key pair.
+# the ML-DSA-87 relay weights key). Empty means absent; see OPTIONAL_GROUPS for the rules between them.
 PQ_FIELDS = (
     "SIGNING_PUBKEY_V2_ED25519",
     "SIGNING_PUBKEY_PQ",
@@ -351,6 +354,23 @@ def compared_across_networks(name, value):
     return value.lower()
 
 
+# The optional groups of one network. The v2 group is all four values or none; the successor pair is both keys or
+# neither; either of the other two groups needs the v2 group (the apps treat the seven values as one set).
+V2_GROUP = ("SIGNING_PUBKEY_V2_ED25519", "SIGNING_PUBKEY_PQ", "MIN_SIGNING_GENERATION", "PQ_FLOOR")
+SUCCESSOR_PAIR = ("SIGNING_PUBKEY_V2_ED25519_NEXT", "SIGNING_PUBKEY_PQ_NEXT")
+OPTIONAL_GROUPS = (
+    ("v2 signing group", V2_GROUP),
+    ("successor pair", SUCCESSOR_PAIR),
+    ("ML-DSA-87 relay weights key", ("RELAY_WEIGHTS_PUBKEY_PQ",)),
+)
+
+
+def group_state(values, network, fields):
+    """'present' (all set), 'absent' (none set) or 'partial'."""
+    count = sum(1 for field in fields if values.get("APP_CONFIG_OHTTP_%s_%s" % (field, network)))
+    return "absent" if count == 0 else "present" if count == len(fields) else "partial"
+
+
 def post_quantum_problems(values, network):
     """The rules between the optional post-quantum values of one network, for values that pass their own rule."""
     def name(field):
@@ -360,22 +380,30 @@ def post_quantum_problems(values, network):
         value = values.get(name(field))
         return value if value and not problem_for(name(field), value) else None
 
-    if not any(values.get(name(field)) for field in PQ_FIELDS):
-        return []
     problems = []
-    pair = ("SIGNING_PUBKEY_V2_ED25519", "SIGNING_PUBKEY_PQ")
-    successor = ("SIGNING_PUBKEY_V2_ED25519_NEXT", "SIGNING_PUBKEY_PQ_NEXT")
-    for field in pair:
-        if not values.get(name(field)):
-            problems.append((name(field), "missing (required when another post-quantum value of %s is set)" % network))
-    current = [tagged_key(get(field))[1] for field in pair if get(field)]
+    v2 = group_state(values, network, V2_GROUP)
+    successor = group_state(values, network, SUCCESSOR_PAIR)
+    weights = bool(values.get(name("RELAY_WEIGHTS_PUBKEY_PQ")))
+    if v2 == "partial" or (v2 == "absent" and (successor != "absent" or weights)):
+        if values.get(name("PQ_FLOOR")) == "pq1":
+            why = "PQ_FLOOR_%s is pq1" % network
+        elif v2 == "partial":
+            why = "the v2 group is all four values or none"
+        elif successor != "absent":
+            why = "the successor pair needs the v2 group"
+        else:
+            why = "RELAY_WEIGHTS_PUBKEY_PQ_%s needs the v2 group" % network
+        for field in V2_GROUP:
+            if not values.get(name(field)):
+                problems.append((name(field), "missing (%s)" % why))
+    if successor == "partial":
+        for field in SUCCESSOR_PAIR:
+            if not values.get(name(field)):
+                problems.append((name(field), "missing (the successor pair is both keys or neither)"))
+    current = [tagged_key(get(field))[1] for field in V2_GROUP[:2] if get(field)]
     if len(current) == 2 and current[0] != current[1]:
         problems.append((name("SIGNING_PUBKEY_PQ"), "must have the generation of SIGNING_PUBKEY_V2_ED25519_%s" % network))
-    present = [field for field in successor if values.get(name(field))]
-    if len(present) == 1:
-        missing = successor[1] if present[0] == successor[0] else successor[0]
-        problems.append((name(missing), "missing (the successor pair is both keys or neither)"))
-    following = [tagged_key(get(field))[1] for field in successor if get(field)]
+    following = [tagged_key(get(field))[1] for field in SUCCESSOR_PAIR if get(field)]
     if len(following) == 2 and following[0] != following[1]:
         problems.append((name("SIGNING_PUBKEY_PQ_NEXT"),
                          "must have the generation of SIGNING_PUBKEY_V2_ED25519_NEXT_%s" % network))
@@ -551,6 +579,20 @@ def command_generate(args):
     return 0
 
 
+def command_optional_summary(args):
+    """Print which optional groups are set per network (names only, never a value) and check every value. Fails on a
+    partial group or any other problem."""
+    values = {name: os.environ[name] for name in ALL_NAMES if os.environ.get(name)}
+    for network in NETWORKS:
+        for label, fields in OPTIONAL_GROUPS:
+            names = ", ".join("%s_%s" % (field, network) for field in fields)
+            print("%s %s: %s (%s)" % (network, label, group_state(values, network, fields), names))
+    problems = validate_release(values)
+    for name, rule in problems:
+        print("error: %s: %s" % (name, rule), file=sys.stderr)
+    return 1 if problems else 0
+
+
 def command_example_env(args):
     for name in ALL_NAMES:
         print("export %s='%s'" % (name, EXAMPLE_VALUES[name]))
@@ -566,6 +608,8 @@ def main(argv):
     generate.set_defaults(run=command_generate)
     example_env = sub.add_parser("example-env")
     example_env.set_defaults(run=command_example_env)
+    summary = sub.add_parser("optional-summary")
+    summary.set_defaults(run=command_optional_summary)
     args = parser.parse_args(argv)
     return args.run(args)
 

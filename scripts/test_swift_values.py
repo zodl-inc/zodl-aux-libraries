@@ -192,23 +192,60 @@ class PostQuantumRuleTest(unittest.TestCase):
         self.assertEqual(swift_values.validate(without_pq("MAINNET")), [])
         self.assertEqual(swift_values.validate(without_pq("TESTNET")), [])
 
-    def test_the_current_pair_alone_is_enough(self):
-        values = without_pq("MAINNET")
-        values[pq("SIGNING_PUBKEY_V2_ED25519")] = EXAMPLE[pq("SIGNING_PUBKEY_V2_ED25519")]
-        values[pq("SIGNING_PUBKEY_PQ")] = EXAMPLE[pq("SIGNING_PUBKEY_PQ")]
-        self.assertEqual(swift_values.validate(values), [])
-        values[pq("PQ_FLOOR")] = "none"
-        values[pq("MIN_SIGNING_GENERATION")] = "0"
-        self.assertEqual(swift_values.validate(values), [])
-
-    def test_any_post_quantum_value_needs_the_current_pair(self):
-        for field in ("PQ_FLOOR", "MIN_SIGNING_GENERATION", "RELAY_WEIGHTS_PUBKEY_PQ", "SIGNING_PUBKEY_PQ"):
-            values = without_pq("TESTNET")
-            values[pq(field, "TESTNET")] = EXAMPLE[pq(field, "TESTNET")]
-            names = [name for name, _ in swift_values.validate(values)]
-            self.assertIn(pq("SIGNING_PUBKEY_V2_ED25519", "TESTNET"), names, field)
-            for name, rule in swift_values.validate(values):
+    def test_the_v2_group_is_all_four_values_or_none(self):
+        group = ("SIGNING_PUBKEY_V2_ED25519", "SIGNING_PUBKEY_PQ", "MIN_SIGNING_GENERATION", "PQ_FLOOR")
+        full = without_pq("MAINNET")
+        for field in group:
+            full[pq(field)] = EXAMPLE[pq(field)]
+        self.assertEqual(swift_values.validate(full), [])
+        self.assertEqual(swift_values.validate(dict(full, **{pq("PQ_FLOOR"): "none", pq("MIN_SIGNING_GENERATION"): "0"})), [])
+        # Every proper non-empty subset of the group is refused, naming exactly the missing ones.
+        for mask in range(1, 15):
+            present = [field for i, field in enumerate(group) if mask & (1 << i)]
+            values = without_pq("MAINNET")
+            for field in present:
+                values[pq(field)] = EXAMPLE[pq(field)]
+            problems = swift_values.validate(values)
+            self.assertEqual(sorted(name for name, _ in problems),
+                             sorted(pq(field) for field in group if field not in present), present)
+            for _, rule in problems:
                 self.assertIn("missing", rule)
+
+    def test_the_pq1_floor_needs_the_v2_keys(self):
+        values = without_pq("TESTNET")
+        values[pq("PQ_FLOOR", "TESTNET")] = "pq1"
+        values[pq("MIN_SIGNING_GENERATION", "TESTNET")] = "1"
+        problems = swift_values.validate(values)
+        self.assertEqual(sorted(name for name, _ in problems),
+                         [pq("SIGNING_PUBKEY_PQ", "TESTNET"), pq("SIGNING_PUBKEY_V2_ED25519", "TESTNET")])
+        for _, rule in problems:
+            self.assertEqual(rule, "missing (PQ_FLOOR_TESTNET is pq1)")
+
+    def test_the_successor_pair_needs_the_v2_group(self):
+        values = without_pq("TESTNET")
+        for field in ("SIGNING_PUBKEY_V2_ED25519_NEXT", "SIGNING_PUBKEY_PQ_NEXT"):
+            values[pq(field, "TESTNET")] = EXAMPLE[pq(field, "TESTNET")]
+        problems = swift_values.validate(values)
+        self.assertEqual(sorted(name for name, _ in problems),
+                         sorted(pq(field, "TESTNET") for field in
+                                ("SIGNING_PUBKEY_V2_ED25519", "SIGNING_PUBKEY_PQ", "MIN_SIGNING_GENERATION", "PQ_FLOOR")))
+
+    def test_the_relay_weights_pq_key_needs_the_v2_group_and_its_format(self):
+        group = ("SIGNING_PUBKEY_V2_ED25519", "SIGNING_PUBKEY_PQ", "MIN_SIGNING_GENERATION", "PQ_FLOOR")
+        values = without_pq("TESTNET")
+        values[pq("RELAY_WEIGHTS_PUBKEY_PQ", "TESTNET")] = EXAMPLE[pq("RELAY_WEIGHTS_PUBKEY_PQ", "TESTNET")]
+        problems = swift_values.validate(values)
+        self.assertEqual(sorted(name for name, _ in problems), sorted(pq(field, "TESTNET") for field in group))
+        for _, rule in problems:
+            self.assertEqual(rule, "missing (RELAY_WEIGHTS_PUBKEY_PQ_TESTNET needs the v2 group)")
+        for field in group:
+            values[pq(field, "TESTNET")] = EXAMPLE[pq(field, "TESTNET")]
+        self.assertEqual(swift_values.validate(values), [])
+        # Optional, but checked when set; absent with the v2 group set is fine.
+        values[pq("RELAY_WEIGHTS_PUBKEY_PQ", "TESTNET")] = EXAMPLE[pq("RELAY_WEIGHTS_PUBKEY_PQ", "TESTNET")][:-2]
+        self.assertEqual([name for name, _ in swift_values.validate(values)], [pq("RELAY_WEIGHTS_PUBKEY_PQ", "TESTNET")])
+        del values[pq("RELAY_WEIGHTS_PUBKEY_PQ", "TESTNET")]
+        self.assertEqual(swift_values.validate(values), [])
 
     def test_malformed_post_quantum_values_are_rejected_without_printing_them(self):
         ed = EXAMPLE[pq("SIGNING_PUBKEY_V2_ED25519")]
@@ -419,6 +456,54 @@ class CommandTest(unittest.TestCase):
             text = handle.read()
         self.assertEqual(text, swift_values.encode({n: env.get(n, "") for n in ALL_NAMES}))
         self.assertEqual(sum(line == "        []," for line in text.splitlines()), len(OPTIONAL))
+
+    def test_optional_summary_names_the_groups_per_network(self):
+        env = dict(without_pq("TESTNET"))
+        for field in ("SIGNING_PUBKEY_V2_ED25519_NEXT", "SIGNING_PUBKEY_PQ_NEXT", "RELAY_WEIGHTS_PUBKEY_PQ"):
+            del env[pq(field)]
+        for field in ("SIGNING_PUBKEY_V2_ED25519", "SIGNING_PUBKEY_PQ", "MIN_SIGNING_GENERATION", "PQ_FLOOR",
+                      "RELAY_WEIGHTS_PUBKEY_PQ"):
+            env[pq(field, "TESTNET")] = EXAMPLE[pq(field, "TESTNET")]
+        result = run(["optional-summary"], env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        lines = result.stdout.splitlines()
+        self.assertEqual([line.split(" (", 1)[0] for line in lines], [
+            "MAINNET v2 signing group: present",
+            "MAINNET successor pair: absent",
+            "MAINNET ML-DSA-87 relay weights key: absent",
+            "TESTNET v2 signing group: present",
+            "TESTNET successor pair: absent",
+            "TESTNET ML-DSA-87 relay weights key: present",
+        ])
+        self.assertIn("(SIGNING_PUBKEY_V2_ED25519_MAINNET, SIGNING_PUBKEY_PQ_MAINNET, MIN_SIGNING_GENERATION_MAINNET, "
+                      "PQ_FLOOR_MAINNET)", lines[0])
+        self.assertEqual(result.stderr, "")
+        for name, value in env.items():
+            if len(value) >= 4:
+                self.assertNotIn(value, result.stdout, name)
+
+    def test_optional_summary_fails_on_a_partial_group_without_printing_values(self):
+        env = {n: v for n, v in EXAMPLE.items() if n != pq("PQ_FLOOR", "TESTNET")}
+        result = run(["optional-summary"], env)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("TESTNET v2 signing group: partial", result.stdout)
+        self.assertIn("error: %s: missing (the v2 group is all four values or none)" % pq("PQ_FLOOR", "TESTNET"),
+                      result.stderr)
+        for value in EXAMPLE.values():
+            if len(value) >= 4:
+                self.assertNotIn(value, result.stdout + result.stderr)
+
+    def test_optional_summary_fails_on_a_missing_required_value(self):
+        env = {n: v for n, v in EXAMPLE.items() if n != "APP_CONFIG_OHTTP_RELAY_URL_TESTNET"}
+        result = run(["optional-summary"], env)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("error: APP_CONFIG_OHTTP_RELAY_URL_TESTNET: missing", result.stderr)
+
+    def test_optional_summary_with_every_optional_value_absent(self):
+        env = {n: v for n, v in EXAMPLE.items() if n not in OPTIONAL}
+        result = run(["optional-summary"], env)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(all(": absent (" in line for line in result.stdout.splitlines()))
 
     def test_example_env_prints_the_twenty_eight_exports(self):
         result = run(["example-env"], {})

@@ -74,14 +74,20 @@ Optional, per network (`<NET>` = `MAINNET` or `TESTNET`); an empty value is abse
 | `SIGNING_PUBKEY_V2_ED25519_<NET>` | `ed25519:<generation>:<64 hex digits>`, the Ed25519 key of the version 2 signed key configuration |
 | `SIGNING_PUBKEY_PQ_<NET>` | `slh-dsa-sha2-256s:<generation>:<128 hex digits>`, its SLH-DSA-SHA2-256s key |
 | `SIGNING_PUBKEY_V2_ED25519_NEXT_<NET>`, `SIGNING_PUBKEY_PQ_NEXT_<NET>` | the successor pair, same formats |
-| `MIN_SIGNING_GENERATION_<NET>` | decimal, the lowest signing generation still accepted; empty = 0 |
-| `PQ_FLOOR_<NET>` | `none` or `pq1`; empty = `none` |
+| `MIN_SIGNING_GENERATION_<NET>` | decimal, the lowest signing generation still accepted |
+| `PQ_FLOOR_<NET>` | `none` or `pq1` |
 | `RELAY_WEIGHTS_PUBKEY_PQ_<NET>` | `ml-dsa-87:<generation>:<5184 hex digits>`, the ML-DSA-87 key of the relay weights block |
 
 Hex is lower case; a generation is a decimal number without leading zeros, at most 2^64 - 1. The generators check, per
-network: when any of the seven is set, the current pair (`SIGNING_PUBKEY_V2_ED25519_<NET>` and
-`SIGNING_PUBKEY_PQ_<NET>`) is set and has one generation; the successor pair is both keys or neither, with one
-generation other than the current pair's; `MIN_SIGNING_GENERATION_<NET>` does not exceed the current pair's
+network, three groups:
+
+- the v2 group, `SIGNING_PUBKEY_V2_ED25519_<NET>`, `SIGNING_PUBKEY_PQ_<NET>`, `MIN_SIGNING_GENERATION_<NET>` and
+  `PQ_FLOOR_<NET>`: all four or none (so `PQ_FLOOR_<NET>=pq1` needs the v2 keys); the two keys have one generation;
+- the successor pair, `SIGNING_PUBKEY_V2_ED25519_NEXT_<NET>` and `SIGNING_PUBKEY_PQ_NEXT_<NET>`: both keys or
+  neither, with one generation other than the current pair's;
+- `RELAY_WEIGHTS_PUBKEY_PQ_<NET>`: optional, its format checked when set.
+
+The successor pair and the ML-DSA-87 key need the v2 group. Further: `MIN_SIGNING_GENERATION_<NET>` does not exceed the current pair's
 generation; the Ed25519 key is a valid point that is not of small order. No key may equal a key of the other network
 (the generations and floors may). The apps treat the seven as one set: an invalid set is ignored as a whole.
 
@@ -117,9 +123,11 @@ Pin an exact release version, never a branch:
 Manual `Publish` workflow on `main` with the input `version` (`X.Y.Z`). It must equal `VERSION_NAME` in
 `gradle.properties`, so bump that file first, in a pull request. The workflow runs in the environment `release`
 (limited to `main`, set up in `zodl-inc/github-config`). The 14 required values and the Maven credentials are read from
-AWS by `zodl-inc/actions/aws-secrets`; nothing is stored on GitHub. Each job reads the 14 optional values in a second
-step that may fail (`continue-on-error`): the action exports every value it finds and then fails on the absent ones,
-which stay empty; the generators then check that the values present form a valid set. In that environment the values are named
+AWS by `zodl-inc/actions/aws-secrets`; nothing is stored on GitHub. Each job reads the 14 optional values in the same
+step, listed under the action's `optional` input: an absent one is exported empty (with a notice naming it), and any
+other read failure (access denied, throttling, network, a malformed value) fails the job. The next step,
+`python3 scripts/swift_values.py optional-summary`, prints which optional groups are set per network (names only,
+never a value) and fails on a partial group or any invalid value. In that environment the values are named
 `APP_CONFIG_OHTTP_<KEY>`, for example `APP_CONFIG_OHTTP_RELAY_URL_MAINNET` and
 `APP_CONFIG_OHTTP_INDEPENDENT_RELAY_URL_SHA256`, and the near value is
 `APP_CONFIG_NEAR_FEE_RECIPIENT`. All values live in the release environment's own container

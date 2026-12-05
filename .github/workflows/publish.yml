@@ -8,7 +8,9 @@ name: Publish
 # The tag is pushed only after Android is published, right before the GitHub release is created.
 # Manual only: a new version is a deliberate act. The 'release' environment (github-config) is limited to main.
 # The values (groups ohttp and near) and the Maven credentials are read from AWS by zodl-inc/actions/aws-secrets, no copy lives on GitHub.
-# The optional ohttp values (config/schema.json "optional") are read by a second step that may fail: an absent one stays empty.
+# The optional ohttp values (config/schema.json "optional") are read in the same step, listed under `optional`: an absent one is
+# exported empty, any other read failure fails the step. scripts/swift_values.py optional-summary then names the optional
+# groups set per network and fails on a partial group.
 on:
   workflow_dispatch:
     inputs:
@@ -41,7 +43,7 @@ jobs:
       - name: Select the Xcode in .xcode-version
         run: scripts/select_xcode.sh >> "$GITHUB_ENV"
       - name: Read the values of the ohttp and near groups from AWS
-        uses: zodl-inc/actions/aws-secrets@1089c3325c069e5cdd6ae5aa625006c850388c56 # v1
+        uses: zodl-inc/actions/aws-secrets@8caf02977b60457130271b875731797215bfe888 # TEMPORARY: zodl-inc/actions#1 head (optional input), until it is merged and tagged
         with:
           environment: release
           secrets: |
@@ -59,14 +61,6 @@ jobs:
             APP_CONFIG_OHTTP_RELAY_WEIGHTS_PUBKEY_TESTNET
             APP_CONFIG_OHTTP_INDEPENDENT_RELAY_URL_SHA256
             APP_CONFIG_NEAR_FEE_RECIPIENT
-      # Optional values: aws-secrets exports every value it finds and then fails on the absent ones, so this step may
-      # fail; an absent value stays empty. The generators check that the values present form a valid set.
-      - name: Read the optional post-quantum values of the ohttp group from AWS (an absent one stays empty)
-        continue-on-error: true
-        uses: zodl-inc/actions/aws-secrets@1089c3325c069e5cdd6ae5aa625006c850388c56 # v1
-        with:
-          environment: release
-          secrets: |
             APP_CONFIG_OHTTP_SIGNING_PUBKEY_V2_ED25519_MAINNET
             APP_CONFIG_OHTTP_SIGNING_PUBKEY_PQ_MAINNET
             APP_CONFIG_OHTTP_SIGNING_PUBKEY_V2_ED25519_NEXT_MAINNET
@@ -81,6 +75,23 @@ jobs:
             APP_CONFIG_OHTTP_MIN_SIGNING_GENERATION_TESTNET
             APP_CONFIG_OHTTP_PQ_FLOOR_TESTNET
             APP_CONFIG_OHTTP_RELAY_WEIGHTS_PUBKEY_PQ_TESTNET
+          optional: |
+            APP_CONFIG_OHTTP_SIGNING_PUBKEY_V2_ED25519_MAINNET
+            APP_CONFIG_OHTTP_SIGNING_PUBKEY_PQ_MAINNET
+            APP_CONFIG_OHTTP_SIGNING_PUBKEY_V2_ED25519_NEXT_MAINNET
+            APP_CONFIG_OHTTP_SIGNING_PUBKEY_PQ_NEXT_MAINNET
+            APP_CONFIG_OHTTP_MIN_SIGNING_GENERATION_MAINNET
+            APP_CONFIG_OHTTP_PQ_FLOOR_MAINNET
+            APP_CONFIG_OHTTP_RELAY_WEIGHTS_PUBKEY_PQ_MAINNET
+            APP_CONFIG_OHTTP_SIGNING_PUBKEY_V2_ED25519_TESTNET
+            APP_CONFIG_OHTTP_SIGNING_PUBKEY_PQ_TESTNET
+            APP_CONFIG_OHTTP_SIGNING_PUBKEY_V2_ED25519_NEXT_TESTNET
+            APP_CONFIG_OHTTP_SIGNING_PUBKEY_PQ_NEXT_TESTNET
+            APP_CONFIG_OHTTP_MIN_SIGNING_GENERATION_TESTNET
+            APP_CONFIG_OHTTP_PQ_FLOOR_TESTNET
+            APP_CONFIG_OHTTP_RELAY_WEIGHTS_PUBKEY_PQ_TESTNET
+      - name: Which optional groups are set per network (names only); fails on a partial group or a bad value
+        run: python3 scripts/swift_values.py optional-summary
       - name: The values also pass the Android rules (writes only to the runner's temp directory)
         run: python3 scripts/appconfig.py kotlin "$RUNNER_TEMP/android-check" && rm -rf "$RUNNER_TEMP/android-check"
       - name: Rehearse the Swift release (publishes nothing)
@@ -132,6 +143,7 @@ jobs:
             echo "ORG_GRADLE_PROJECT_mavenCentralUsername=MAVEN_CENTRAL_USERNAME"
             echo "ORG_GRADLE_PROJECT_mavenCentralPassword=MAVEN_CENTRAL_PASSWORD"
             echo "ORG_GRADLE_PROJECT_signingKeyBase64=MAVEN_SIGNING_KEY_ASCII"
+            python3 scripts/appconfig.py env-names --optional
             echo "EOF_NAMES"
             echo "optional<<EOF_NAMES"
             python3 scripts/appconfig.py env-names --optional
@@ -141,19 +153,16 @@ jobs:
         with: { distribution: temurin, java-version: 17 }
       - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a # v4
         with: { cache-disabled: true }     # values must never end up in a cache
-      # The names come from config/schema.json; Gradle reads the values under the same APP_CONFIG_* names.
+      # The names come from config/schema.json; Gradle reads the values under the same APP_CONFIG_* names. The optional
+      # ones may be absent (exported empty); any other read failure fails the step.
       - name: Read the values and the Maven credentials from AWS
-        uses: zodl-inc/actions/aws-secrets@1089c3325c069e5cdd6ae5aa625006c850388c56 # v1
+        uses: zodl-inc/actions/aws-secrets@8caf02977b60457130271b875731797215bfe888 # TEMPORARY: zodl-inc/actions#1 head (optional input), until it is merged and tagged
         with:
           environment: release
           secrets: ${{ steps.names.outputs.list }}
-      # As in preflight: an absent optional value stays empty.
-      - name: Read the optional values from AWS (an absent one stays empty)
-        continue-on-error: true
-        uses: zodl-inc/actions/aws-secrets@1089c3325c069e5cdd6ae5aa625006c850388c56 # v1
-        with:
-          environment: release
-          secrets: ${{ steps.names.outputs.optional }}
+          optional: ${{ steps.names.outputs.optional }}
+      - name: Which optional groups are set per network (names only); fails on a partial group or a bad value
+        run: python3 scripts/swift_values.py optional-summary
       - name: Digest of the values, for publish-ios (a sha256, never a value)
         id: digest
         run: |
@@ -189,7 +198,7 @@ jobs:
       - name: Select the Xcode in .xcode-version
         run: scripts/select_xcode.sh >> "$GITHUB_ENV"
       - name: Read the values of the ohttp and near groups from AWS
-        uses: zodl-inc/actions/aws-secrets@1089c3325c069e5cdd6ae5aa625006c850388c56 # v1
+        uses: zodl-inc/actions/aws-secrets@8caf02977b60457130271b875731797215bfe888 # TEMPORARY: zodl-inc/actions#1 head (optional input), until it is merged and tagged
         with:
           environment: release
           secrets: |
@@ -208,16 +217,6 @@ jobs:
             APP_CONFIG_OHTTP_INDEPENDENT_RELAY_URL_SHA256
             APP_CONFIG_NEAR_FEE_RECIPIENT
             RELEASE_BOT_APP_KEY
-          vars: |
-            RELEASE_BOT_APP_ID
-      # Optional values: aws-secrets exports every value it finds and then fails on the absent ones, so this step may
-      # fail; an absent value stays empty. The generators check that the values present form a valid set.
-      - name: Read the optional post-quantum values of the ohttp group from AWS (an absent one stays empty)
-        continue-on-error: true
-        uses: zodl-inc/actions/aws-secrets@1089c3325c069e5cdd6ae5aa625006c850388c56 # v1
-        with:
-          environment: release
-          secrets: |
             APP_CONFIG_OHTTP_SIGNING_PUBKEY_V2_ED25519_MAINNET
             APP_CONFIG_OHTTP_SIGNING_PUBKEY_PQ_MAINNET
             APP_CONFIG_OHTTP_SIGNING_PUBKEY_V2_ED25519_NEXT_MAINNET
@@ -232,6 +231,25 @@ jobs:
             APP_CONFIG_OHTTP_MIN_SIGNING_GENERATION_TESTNET
             APP_CONFIG_OHTTP_PQ_FLOOR_TESTNET
             APP_CONFIG_OHTTP_RELAY_WEIGHTS_PUBKEY_PQ_TESTNET
+          optional: |
+            APP_CONFIG_OHTTP_SIGNING_PUBKEY_V2_ED25519_MAINNET
+            APP_CONFIG_OHTTP_SIGNING_PUBKEY_PQ_MAINNET
+            APP_CONFIG_OHTTP_SIGNING_PUBKEY_V2_ED25519_NEXT_MAINNET
+            APP_CONFIG_OHTTP_SIGNING_PUBKEY_PQ_NEXT_MAINNET
+            APP_CONFIG_OHTTP_MIN_SIGNING_GENERATION_MAINNET
+            APP_CONFIG_OHTTP_PQ_FLOOR_MAINNET
+            APP_CONFIG_OHTTP_RELAY_WEIGHTS_PUBKEY_PQ_MAINNET
+            APP_CONFIG_OHTTP_SIGNING_PUBKEY_V2_ED25519_TESTNET
+            APP_CONFIG_OHTTP_SIGNING_PUBKEY_PQ_TESTNET
+            APP_CONFIG_OHTTP_SIGNING_PUBKEY_V2_ED25519_NEXT_TESTNET
+            APP_CONFIG_OHTTP_SIGNING_PUBKEY_PQ_NEXT_TESTNET
+            APP_CONFIG_OHTTP_MIN_SIGNING_GENERATION_TESTNET
+            APP_CONFIG_OHTTP_PQ_FLOOR_TESTNET
+            APP_CONFIG_OHTTP_RELAY_WEIGHTS_PUBKEY_PQ_TESTNET
+          vars: |
+            RELEASE_BOT_APP_ID
+      - name: Which optional groups are set per network (names only); fails on a partial group or a bad value
+        run: python3 scripts/swift_values.py optional-summary
       - name: The values are the ones publish-android published
         env:
           ANDROID_DIGEST: ${{ needs.publish-android.outputs.digest }}
