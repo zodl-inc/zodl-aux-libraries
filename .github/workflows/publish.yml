@@ -43,7 +43,7 @@ jobs:
       - name: Select the Xcode in .xcode-version
         run: scripts/select_xcode.sh >> "$GITHUB_ENV"
       - name: Read the values of the ohttp and near groups from AWS
-        uses: zodl-inc/actions/aws-secrets@8452b99c12580a80026ab1163636077e29d52761 # TEMPORARY: zodl-inc/actions#1 head (optional input), until it is merged and tagged
+        uses: zodl-inc/actions/aws-secrets@3f140057411a11393fa79b554716a24fa4601fd9 # TEMPORARY: zodl-inc/actions#1 head (optional input), until it is merged and tagged
         with:
           environment: release
           secrets: |
@@ -156,7 +156,7 @@ jobs:
       # The names come from config/schema.json; Gradle reads the values under the same APP_CONFIG_* names. The optional
       # ones may be absent (exported empty); any other read failure fails the step.
       - name: Read the values and the Maven credentials from AWS
-        uses: zodl-inc/actions/aws-secrets@8452b99c12580a80026ab1163636077e29d52761 # TEMPORARY: zodl-inc/actions#1 head (optional input), until it is merged and tagged
+        uses: zodl-inc/actions/aws-secrets@3f140057411a11393fa79b554716a24fa4601fd9 # TEMPORARY: zodl-inc/actions#1 head (optional input), until it is merged and tagged
         with:
           environment: release
           secrets: ${{ steps.names.outputs.list }}
@@ -198,7 +198,7 @@ jobs:
       - name: Select the Xcode in .xcode-version
         run: scripts/select_xcode.sh >> "$GITHUB_ENV"
       - name: Read the values of the ohttp and near groups from AWS
-        uses: zodl-inc/actions/aws-secrets@8452b99c12580a80026ab1163636077e29d52761 # TEMPORARY: zodl-inc/actions#1 head (optional input), until it is merged and tagged
+        uses: zodl-inc/actions/aws-secrets@3f140057411a11393fa79b554716a24fa4601fd9 # TEMPORARY: zodl-inc/actions#1 head (optional input), until it is merged and tagged
         with:
           environment: release
           secrets: |
