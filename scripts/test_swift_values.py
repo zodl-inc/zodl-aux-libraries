@@ -258,7 +258,8 @@ class PostQuantumRuleTest(unittest.TestCase):
                                           slh, "ed25519:1:" + "01" + "00" * 31, "ed25519:1:" + "g" * 64],
             "SIGNING_PUBKEY_PQ": [ed, slh[:-2], slh + "00", slh.replace("slh-dsa-sha2-256s", "slh-dsa-sha2-256f"),
                                   slh.replace("slh-dsa-sha2-256s:1", "slh-dsa-sha2-256s:x")],
-            "RELAY_WEIGHTS_PUBKEY_PQ": [mldsa[:-2], mldsa + "00", mldsa.replace("ml-dsa-87", "ml-dsa-65"), slh],
+            "RELAY_WEIGHTS_PUBKEY_PQ": [mldsa[:-2], mldsa + "00", mldsa.replace("ml-dsa-87", "ml-dsa-65"), slh,
+                                        mldsa.replace(":1:", ":0:")],
             "MIN_SIGNING_GENERATION": ["-1", "01", "1.0", " 1", "x", "18446744073709551616"],
             "PQ_FLOOR": ["PQ1", "pq2", "None", "0"],
         }
@@ -271,6 +272,17 @@ class PostQuantumRuleTest(unittest.TestCase):
                 if len(bad) >= 8:  # shorter ones can occur in a rule's own words
                     for _, rule in problems:
                         self.assertNotIn(bad, rule)
+
+    def test_the_relay_weights_pq_key_has_a_generation_from_1(self):
+        name = pq("RELAY_WEIGHTS_PUBKEY_PQ")
+        problems = swift_values.validate(dict(EXAMPLE, **{name: EXAMPLE[name].replace(":1:", ":0:")}))
+        self.assertEqual(problems, [(name, "must have a generation of 1 or more")])
+        self.assertEqual(swift_values.validate(dict(EXAMPLE, **{name: EXAMPLE[name].replace(":1:", ":2:")})), [])
+        # The signing pairs may be of generation 0 (the minimum is then 0 too).
+        values = dict(EXAMPLE, **{pq("MIN_SIGNING_GENERATION"): "0"})
+        for field in ("SIGNING_PUBKEY_V2_ED25519", "SIGNING_PUBKEY_PQ"):
+            values[pq(field)] = values[pq(field)].replace(":1:", ":0:")
+        self.assertEqual(swift_values.validate(values), [])
 
     def test_the_largest_generation_is_accepted(self):
         values = dict(EXAMPLE)

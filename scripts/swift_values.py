@@ -320,6 +320,9 @@ def tagged_key_rule_problem(field, value):
         return rule
     if algorithm == "ed25519" and signing_key_rule_problem(key[2]):
         return "must hold a valid Ed25519 public key that is not a small-order point"
+    if algorithm == "ml-dsa-87" and key[1] == 0:
+        # zodl-ohttp-client refuses generation 0 for this key: the apps would run without version 2 relay weights.
+        return "must have a generation of 1 or more"
     return None
 
 

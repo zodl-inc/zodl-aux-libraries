@@ -88,7 +88,8 @@ network, three groups:
 - `RELAY_WEIGHTS_PUBKEY_PQ_<NET>`: optional, its format checked when set.
 
 The successor pair and the ML-DSA-87 key need the v2 group. Further: `MIN_SIGNING_GENERATION_<NET>` does not exceed the current pair's
-generation; the Ed25519 key is a valid point that is not of small order. No key may equal a key of the other network
+generation; the Ed25519 key is a valid point that is not of small order; the generation of the ML-DSA-87 key is 1 or
+more (the client refuses 0). No key may equal a key of the other network
 (the generations and floors may). The apps treat the seven as one set: an invalid set is ignored as a whole.
 
 ## Swift package
