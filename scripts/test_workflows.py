@@ -180,10 +180,18 @@ class PublishWorkflowTest(unittest.TestCase):
         self.assertLess(preflight.index(AWS_ACTION), preflight.index("scripts/appconfig.py kotlin"))
         self.assertLess(preflight.index("scripts/appconfig.py kotlin"), preflight.index("scripts/build_release.sh"))
         android = job(self.text, "publish-android")
-        self.assertIn("digest: ${{ steps.digest.outputs.value }}", android)
+        # The digest travels as an artifact: a job output that contains a masked value is dropped by GitHub.
+        self.assertNotIn("outputs.digest", self.text)
+        self.assertLess(android.index("scripts/appconfig.py digest"), android.index("name: values-digest"))
         ios = job(self.text, "publish-ios")
-        self.assertIn("ANDROID_DIGEST: ${{ needs.publish-android.outputs.digest }}", ios)
+        self.assertLess(ios.index("name: values-digest"), ios.index("ANDROID_DIGEST"))
         self.assertLess(ios.index("ANDROID_DIGEST"), ios.index("scripts/publish_release.sh"))
+
+    def test_resume_after_android_only_skips_the_upload_when_the_tag_is_free(self):
+        android = job(self.text, "publish-android")
+        self.assertIn("RESUME_AFTER_ANDROID: ${{ inputs.resume_after_android }}", android)
+        step = android.split("id: central")[1].split("- name:")[0]
+        self.assertLess(step.index("already exists"), step.index("RESUME_AFTER_ANDROID}\" = true"))
 
     def test_one_publish_at_a_time(self):
         self.assertIn("\nconcurrency:\n  group: publish\n  cancel-in-progress: false\n", self.text)

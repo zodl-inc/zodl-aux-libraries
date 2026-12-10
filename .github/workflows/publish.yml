@@ -18,6 +18,11 @@ on:
         description: "Version to publish, X.Y.Z. It must equal VERSION_NAME in gradle.properties."
         required: true
         type: string
+      resume_after_android:
+        description: "Finish a release whose Android artifact is on Maven Central already but whose tag is not (the iOS half failed): skip the Maven upload."
+        required: false
+        type: boolean
+        default: false
 permissions:
   contents: read
 # One release at a time: a second run of the same version waits, then stops at the version checks.
@@ -103,8 +108,6 @@ jobs:
     runs-on: ubuntu-latest
     environment: release
     timeout-minutes: 90
-    outputs:
-      digest: ${{ steps.digest.outputs.value }}
     permissions:
       contents: read
       id-token: write         # OIDC for aws-secrets
@@ -113,6 +116,8 @@ jobs:
         with: { persist-credentials: false }
       - name: Preflight, the version must be new on Maven Central and as a tag
         id: central
+        env:
+          RESUME_AFTER_ANDROID: ${{ inputs.resume_after_android }}
         run: |
           set -euo pipefail
           VERSION="$(sed -n 's/^VERSION_NAME=//p' gradle.properties)"
@@ -126,8 +131,10 @@ jobs:
           code="$(curl -s -o /dev/null -w '%{http_code}' "$POM_URL")"
           if [ "$code" = 200 ]; then
             # A re-run of this job after Central published late (the wait below gave up): skip the upload.
-            if [ "${GITHUB_RUN_ATTEMPT}" -gt 1 ]; then
-              echo "Version ${VERSION} is on Maven Central already: re-run, the upload is skipped"
+            # A new run with resume_after_android: Android of this version was published by an earlier run, the tag
+            # (checked above) is not there yet. The values must not have changed in AWS since that run.
+            if [ "${GITHUB_RUN_ATTEMPT}" -gt 1 ] || [ "${RESUME_AFTER_ANDROID}" = true ]; then
+              echo "Version ${VERSION} is on Maven Central already: re-run or resume, the upload is skipped"
               echo "already_published=1" >> "$GITHUB_OUTPUT"
             else
               echo "Version ${VERSION} is already on Maven Central" >&2; exit 1
@@ -167,8 +174,16 @@ jobs:
         id: digest
         run: |
           set -euo pipefail
-          digest="$(python3 scripts/appconfig.py digest)"
-          echo "value=${digest}" >> "$GITHUB_OUTPUT"
+          python3 scripts/appconfig.py digest > "$RUNNER_TEMP/values-digest.txt"
+      # The digest goes to publish-ios as an artifact, not a job output: GitHub drops an output that contains any
+      # masked value, and the short values (the signing generation) are masked and occur in a hex digest.
+      - name: Hand the digest to publish-ios
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: values-digest
+          path: ${{ runner.temp }}/values-digest.txt
+          if-no-files-found: error
+          retention-days: 1
       - name: Publish to Maven Central
         if: steps.central.outputs.already_published != '1'
         run: ./gradlew --no-daemon --no-build-cache publishAndReleaseToMavenCentral
@@ -250,11 +265,15 @@ jobs:
             RELEASE_BOT_APP_ID
       - name: Which optional groups are set per network (names only); fails on a partial group or a bad value
         run: python3 scripts/swift_values.py optional-summary
+      - name: Digest of the values publish-android published
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: values-digest
+          path: ${{ runner.temp }}/android-digest
       - name: The values are the ones publish-android published
-        env:
-          ANDROID_DIGEST: ${{ needs.publish-android.outputs.digest }}
         run: |
           set -euo pipefail
+          ANDROID_DIGEST="$(cat "$RUNNER_TEMP/android-digest/values-digest.txt")"
           if [ -z "$ANDROID_DIGEST" ] || [ "$(python3 scripts/appconfig.py digest)" != "$ANDROID_DIGEST" ]; then
             echo "error: the values differ from the ones publish-android published (changed in AWS during the run?)" >&2
             exit 1
