@@ -26,20 +26,45 @@ import Testing
         keysDNSName: "mainnet.ohttp-keys.example",
         signingPublicKey: "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a",
         relayURLs: "https://relay-mainnet.example/relay,https://relay-b-mainnet.example/gateway",
-        relayWeightsPublicKey: "e2225dda526b89922a0eef7a928d3d7aa2d2e7ad7f325408d3d08c70f016a8c0"
+        relayWeightsPublicKey: "e2225dda526b89922a0eef7a928d3d7aa2d2e7ad7f325408d3d08c70f016a8c0",
+        signingPublicKeyV2Ed25519: "ed25519:1:3b5573cec3ef8a49b573f9c0138ccb021df05b1419540c9a0a48296e9ccfed52",
+        signingPublicKeyPQ: "slh-dsa-sha2-256s:1:" + String(repeating: "ab", count: 64),
+        signingPublicKeyV2Ed25519Next: "ed25519:2:efae019a82a4fa372b3d476f51cc8bedb2122d6c29eac9781cbe5f0287435b5b",
+        signingPublicKeyPQNext: "slh-dsa-sha2-256s:2:" + String(repeating: "cd", count: 64),
+        minSigningGeneration: "1",
+        pqFloor: "pq1",
+        relayWeightsPublicKeyPQ: "ml-dsa-87:1:" + String(repeating: "ef", count: 2592)
     )
 
     func encoded(_ values: AppConfig.Ohttp.NetworkValues) -> [[UInt8]] {
         [
             values.gatewayHost, values.relayURL, values.keysDNSName, values.signingPublicKey, values.relayURLs,
-            values.relayWeightsPublicKey
+            values.relayWeightsPublicKey, values.signingPublicKeyV2Ed25519, values.signingPublicKeyPQ,
+            values.signingPublicKeyV2Ed25519Next, values.signingPublicKeyPQNext, values.minSigningGeneration,
+            values.pqFloor, values.relayWeightsPublicKeyPQ
         ].map { value in
             value.utf8.enumerated().map { index, byte in byte ^ key[index % key.count] }
         }
     }
 
-    @Test func decodeRoundTripsSixValuesInFieldOrder() {
+    @Test func decodeRoundTripsThirteenValuesInFieldOrder() {
         #expect(AppConfig.Ohttp.decode(key: key, network: encoded(example)) == example)
+    }
+
+    @Test func absentPostQuantumValuesDecodeEmpty() {
+        let without = AppConfig.Ohttp.NetworkValues(
+            gatewayHost: example.gatewayHost,
+            relayURL: example.relayURL,
+            keysDNSName: example.keysDNSName,
+            signingPublicKey: example.signingPublicKey,
+            relayURLs: example.relayURLs,
+            relayWeightsPublicKey: example.relayWeightsPublicKey
+        )
+        let decoded = AppConfig.Ohttp.decode(key: key, network: encoded(without))
+        #expect(decoded == without)
+        #expect(decoded?.signingPublicKeyV2Ed25519 == "")
+        #expect(decoded?.pqFloor == "")
+        #expect(decoded?.relayWeightsPublicKeyPQ == "")
     }
 
     @Test func decodeReturnsNilForAnAbsentNetwork() {
@@ -47,9 +72,10 @@ import Testing
     }
 
     @Test func decodeReturnsNilForTheWrongNumberOfValues() {
-        let six = encoded(example)
-        #expect(AppConfig.Ohttp.decode(key: key, network: Array(six.prefix(5))) == nil)
-        #expect(AppConfig.Ohttp.decode(key: key, network: six + [six[0]]) == nil)
+        let thirteen = encoded(example)
+        #expect(AppConfig.Ohttp.decode(key: key, network: Array(thirteen.prefix(6))) == nil)
+        #expect(AppConfig.Ohttp.decode(key: key, network: Array(thirteen.prefix(12))) == nil)
+        #expect(AppConfig.Ohttp.decode(key: key, network: thirteen + [thirteen[0]]) == nil)
         #expect(AppConfig.Ohttp.decode(key: key, network: []) == nil)
     }
 
@@ -71,6 +97,19 @@ import Testing
             gatewayHost: "g.example", relayURL: "https://r.example/relay", keysDNSName: "k.example", signingPublicKey: "00"
         )
         #expect(single.relayWeightsPublicKey == "")
+    }
+
+    @Test func thePostQuantumValuesDefaultToEmpty() {
+        let single = AppConfig.Ohttp.NetworkValues(
+            gatewayHost: "g.example", relayURL: "https://r.example/relay", keysDNSName: "k.example", signingPublicKey: "00"
+        )
+        #expect(single.signingPublicKeyV2Ed25519 == "")
+        #expect(single.signingPublicKeyPQ == "")
+        #expect(single.signingPublicKeyV2Ed25519Next == "")
+        #expect(single.signingPublicKeyPQNext == "")
+        #expect(single.minSigningGeneration == "")
+        #expect(single.pqFloor == "")
+        #expect(single.relayWeightsPublicKeyPQ == "")
     }
 
     @Test func decodeReturnsNilWithoutAKey() {
