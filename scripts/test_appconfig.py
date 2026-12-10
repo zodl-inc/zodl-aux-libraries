@@ -91,6 +91,16 @@ class AppConfigTest(unittest.TestCase):
         self.assertNotIn("gw.example.invalid", r.stderr)
         self.assertFalse(os.path.exists(self.kt))
 
+    def test_optional_keys_of_a_required_group_may_be_empty(self):
+        self.write_schema({**SCHEMA, "groups": {"net": {**SCHEMA["groups"]["net"], "optional": ["URL_MAINNET"]}}})
+        r = self.kotlin({"APP_CONFIG_NET_HOST_MAINNET": "gw.example.invalid"})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(self.kt) as fh:
+            self.assertIn('const val URL_MAINNET: String = ""', fh.read())
+        r = self.kotlin({"APP_CONFIG_NET_URL_MAINNET": "https://relay.example.invalid/r"})
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("APP_CONFIG_NET_HOST_MAINNET", r.stderr)
+
     def test_bad_characters(self):
         for bad in ['a"b', "a\\b", "a$b", "a b", "a\tb", "é"]:
             r = self.kotlin(dict(FULL, APP_CONFIG_NET_HOST_MAINNET=bad))
@@ -105,6 +115,9 @@ class AppConfigTest(unittest.TestCase):
             {**SCHEMA, "groups": {"g": {"keys": ["A", "A"]}}},
             {**SCHEMA, "groups": {"g": {"keys": ["A=B"]}}},
             {**SCHEMA, "groups": {}},
+            {**SCHEMA, "groups": {"g": {"keys": ["A"], "optional": ["B"]}}},
+            {**SCHEMA, "groups": {"g": {"keys": ["A"], "optional": ["A", "A"]}}},
+            {**SCHEMA, "groups": {"g": {"keys": ["A"], "optional": "A"}}},
         ):
             self.write_schema(schema)
             self.assertNotEqual(run_generator(self.tmp, {}, "env-names").returncode, 0, schema)
@@ -182,6 +195,36 @@ class RealSchemaTest(unittest.TestCase):
         r = run_generator(ROOT, env, "kotlin", self.out)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("APP_CONFIG_OHTTP_GATEWAY_HOST_TESTNET", r.stderr)
+
+    def test_the_post_quantum_values_are_optional(self):
+        env = {n: v for n, v in swift_values.EXAMPLE_VALUES.items() if n not in swift_values.OPTIONAL_NAMES}
+        r = run_generator(ROOT, env, "kotlin", self.out)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(self.kt) as fh:
+            text = fh.read()
+        for name in swift_values.OPTIONAL_NAMES:
+            self.assertIn('        const val %s: String = ""\n' % name[len("APP_CONFIG_OHTTP_"):], text)
+
+    def test_the_post_quantum_values_follow_the_swift_release_rules(self):
+        name = "APP_CONFIG_OHTTP_PQ_FLOOR_TESTNET"
+        r = run_generator(ROOT, dict(swift_values.EXAMPLE_VALUES, **{name: "pq9"}), "kotlin", self.out)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn(name, r.stderr)
+        self.assertNotIn("pq9", r.stderr)
+        self.assertFalse(os.path.exists(self.kt))
+        # A floor without the current pair.
+        env = {n: v for n, v in swift_values.EXAMPLE_VALUES.items()
+               if not (n in swift_values.OPTIONAL_NAMES and n.endswith("_TESTNET")) or n == name}
+        r = run_generator(ROOT, env, "kotlin", self.out)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("APP_CONFIG_OHTTP_SIGNING_PUBKEY_V2_ED25519_TESTNET", r.stderr)
+
+    def test_env_names_split_required_and_optional(self):
+        required = run_generator(ROOT, {}, "env-names", "--required").stdout.split()
+        optional = run_generator(ROOT, {}, "env-names", "--optional").stdout.split()
+        self.assertEqual(optional, swift_values.OPTIONAL_NAMES)
+        self.assertEqual(required, [n for n in swift_values.ALL_NAMES if n not in swift_values.OPTIONAL_NAMES])
+        self.assertNotEqual(run_generator(ROOT, {}, "env-names", "--other").returncode, 0)
 
     def test_digest_is_stable_and_names_no_value(self):
         env = dict(swift_values.EXAMPLE_VALUES)
