@@ -18,7 +18,8 @@
 # Usage: scripts/verify_release_package.sh PATH/TO/ZodlAppConfig.xcframework
 #
 # Assembles the release form of the package around the given XCFramework and uses it as an app would:
-# a consumer compares the package's values with the thirteen APP_CONFIG_OHTTP_* and the APP_CONFIG_NEAR_FEE_RECIPIENT of the environment, then builds and links
+# a consumer compares the package's values with the APP_CONFIG_OHTTP_* (thirteen required, fourteen optional) and the
+# APP_CONFIG_NEAR_FEE_RECIPIENT of the environment, then builds and links
 # for iOS, the iOS Simulator and macOS (arm64). It prints names only, never a value.
 set -euo pipefail
 
@@ -63,10 +64,25 @@ func differences(_ network: String, _ values: AppConfig.Ohttp.NetworkValues?) ->
         ("RELAY_URLS", values?.relayURLs),
         ("RELAY_WEIGHTS_PUBKEY", values?.relayWeightsPublicKey)
     ]
-    return fields.compactMap { field, value in
+    // Optional: an absent value is empty in the environment and in the package.
+    let optional: [(String, String?)] = [
+        ("SIGNING_PUBKEY_V2_ED25519", values?.signingPublicKeyV2Ed25519),
+        ("SIGNING_PUBKEY_PQ", values?.signingPublicKeyPQ),
+        ("SIGNING_PUBKEY_V2_ED25519_NEXT", values?.signingPublicKeyV2Ed25519Next),
+        ("SIGNING_PUBKEY_PQ_NEXT", values?.signingPublicKeyPQNext),
+        ("MIN_SIGNING_GENERATION", values?.minSigningGeneration),
+        ("PQ_FLOOR", values?.pqFloor),
+        ("RELAY_WEIGHTS_PUBKEY_PQ", values?.relayWeightsPublicKeyPQ)
+    ]
+    let required = fields.compactMap { field, value in
         let name = "APP_CONFIG_OHTTP_\(field)_\(network)"
         let expected = ProcessInfo.processInfo.environment[name] ?? ""
         return !expected.isEmpty && value == expected ? nil : name
+    }
+    return required + optional.compactMap { field, value in
+        let name = "APP_CONFIG_OHTTP_\(field)_\(network)"
+        let expected = ProcessInfo.processInfo.environment[name] ?? ""
+        return value == expected ? nil : name
     }
 }
 

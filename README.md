@@ -1,9 +1,10 @@
 # Zodl app config
 
 Tiny package, published for both platforms from one CI run, that carries build-time configuration for the Zodl apps:
-today two groups: `ohttp`, with 13 values (gateway host, relay URL, keys DNS name, signing public key, relay list
-and relay weights public key, for mainnet and testnet, and one list of independent relays for both networks; all 13
-are required), and `near`, with 1 value (`FEE_RECIPIENT`, required). There is no runtime code besides
+today two groups: `ohttp`, with 13 required values (gateway host, relay URL, keys DNS name, signing public key, relay
+list and relay weights public key, for mainnet and testnet, and one list of independent relays for both networks) and
+14 optional ones (the post-quantum values, 7 per network, see "Post-quantum values"), and `near`, with 1 value
+(`FEE_RECIPIENT`, required). There is no runtime code besides
 the Swift decoder. The repository holds code and names only; the values exist only in the published artifacts.
 
 - Android: Maven artifact `com.zodl.android:app-config` on Maven Central, so public F-Droid (which only accepts
@@ -23,7 +24,8 @@ startup.
 ## Android artifact
 `config/schema.json` lists the groups and keys, names only. `scripts/appconfig.py kotlin`, run by the Gradle task
 `generateConfig`, writes `AppConfig.kt` into the build directory from the environment variables
-`APP_CONFIG_<GROUP>_<KEY>`; the generated source is never committed. A group marked `required` needs every key. Values
+`APP_CONFIG_<GROUP>_<KEY>`; the generated source is never committed. A group marked `required` needs every key except
+those it lists under `optional`, which may be empty (absent). Values
 are printable ASCII without quotes, backslashes or `$`, and the `ohttp` and `near` values must also pass the
 rules of `scripts/swift_values.py` that the Swift release applies, so both platforms accept the same values. The
 `near` value is a NEAR account ID: 2 to 64 characters, lower-case letters and digits separated by single `-`, `_` or
@@ -36,6 +38,7 @@ import com.zodl.appconfig.AppConfig
 AppConfig.Ohttp.GATEWAY_HOST_MAINNET // also RELAY_URL_, KEYS_DNS_NAME_, SIGNING_PUBKEY_, RELAY_URLS_, RELAY_WEIGHTS_PUBKEY_ for _MAINNET and _TESTNET
 AppConfig.Ohttp.INDEPENDENT_RELAY_URL_SHA256
 AppConfig.Near.FEE_RECIPIENT
+AppConfig.Ohttp.SIGNING_PUBKEY_V2_ED25519_MAINNET // optional, "" when absent; see "Post-quantum values"
 ```
 
 `RELAY_URLS_<NETWORK>` lists the relays of a network, relay URLs separated by `,` (each after the first starting
@@ -62,6 +65,33 @@ test build whose relay list holds another relay (a relay simulator, say) still g
 then shows that relay as not independent. Changing a relay list does not change this list; add a relay's digest here
 only once that relay is known to be independent.
 
+### Post-quantum values
+Optional, per network (`<NET>` = `MAINNET` or `TESTNET`); an empty value is absent. They feed the post-quantum path of
+`zodl-ohttp-client` (the hybrid suite and the version 2 signed key configuration):
+
+| key | format |
+|---|---|
+| `SIGNING_PUBKEY_V2_ED25519_<NET>` | `ed25519:<generation>:<64 hex digits>`, the Ed25519 key of the version 2 signed key configuration |
+| `SIGNING_PUBKEY_PQ_<NET>` | `slh-dsa-sha2-256s:<generation>:<128 hex digits>`, its SLH-DSA-SHA2-256s key |
+| `SIGNING_PUBKEY_V2_ED25519_NEXT_<NET>`, `SIGNING_PUBKEY_PQ_NEXT_<NET>` | the successor pair, same formats |
+| `MIN_SIGNING_GENERATION_<NET>` | decimal, the lowest signing generation still accepted |
+| `PQ_FLOOR_<NET>` | `none` or `pq1` |
+| `RELAY_WEIGHTS_PUBKEY_PQ_<NET>` | `ml-dsa-87:<generation>:<5184 hex digits>`, the ML-DSA-87 key of the relay weights block |
+
+Hex is lower case; a generation is a decimal number without leading zeros, at most 2^64 - 1. The generators check, per
+network, three groups:
+
+- the v2 group, `SIGNING_PUBKEY_V2_ED25519_<NET>`, `SIGNING_PUBKEY_PQ_<NET>`, `MIN_SIGNING_GENERATION_<NET>` and
+  `PQ_FLOOR_<NET>`: all four or none (so `PQ_FLOOR_<NET>=pq1` needs the v2 keys); the two keys have one generation;
+- the successor pair, `SIGNING_PUBKEY_V2_ED25519_NEXT_<NET>` and `SIGNING_PUBKEY_PQ_NEXT_<NET>`: both keys or
+  neither, with one generation other than the current pair's;
+- `RELAY_WEIGHTS_PUBKEY_PQ_<NET>`: optional, its format checked when set.
+
+The successor pair and the ML-DSA-87 key need the v2 group. Further: `MIN_SIGNING_GENERATION_<NET>` does not exceed the current pair's
+generation; the Ed25519 key is a valid point that is not of small order; the generation of the ML-DSA-87 key is 1 or
+more (the client refuses 0). No key may equal a key of the other network
+(the generations and floors may). The apps treat the seven as one set: an invalid set is ignored as a whole.
+
 ## Swift package
 Product `ZodlAppConfig`, for iOS 16 and macOS 14, arm64 only (devices, the simulator on Apple silicon, and Mac).
 
@@ -69,6 +99,8 @@ Product `ZodlAppConfig`, for iOS 16 and macOS 14, arm64 only (devices, the simul
 import ZodlAppConfig
 
 AppConfig.Ohttp.mainnet // AppConfig.Ohttp.NetworkValues?: gatewayHost, relayURL, keysDNSName, signingPublicKey, relayURLs, relayWeightsPublicKey
+// and the optional post-quantum values, "" when absent: signingPublicKeyV2Ed25519, signingPublicKeyPQ,
+// signingPublicKeyV2Ed25519Next, signingPublicKeyPQNext, minSigningGeneration, pqFloor, relayWeightsPublicKeyPQ
 AppConfig.Ohttp.testnet
 AppConfig.Ohttp.independentRelayURLSHA256 // String?: INDEPENDENT_RELAY_URL_SHA256; nil in a build of main
 AppConfig.Near.feeRecipient // String?: the NEAR account that receives the app fee; nil in a build of main
@@ -80,7 +112,7 @@ Pin an exact release version, never a branch:
 .package(url: "https://github.com/zodl-inc/zodl-aux-libraries", exact: "X.Y.Z")
 ```
 
-- A release tag holds one binary target. Its XCFramework carries the fourteen values XOR-encoded, so none appears as plain
+- A release tag holds one binary target. Its XCFramework carries the values XOR-encoded (an absent optional one empty), so none appears as plain
   text in the binary or in an app. Every release carries both networks.
 - `main` holds no values. `Sources/ZodlAppConfig/EncodedValues.generated.swift` is committed in its form without
   values, so a build of `main` returns nil for both networks, the independent relays and the near value. `python3 scripts/swift_values.py generate --mode example`
@@ -91,18 +123,23 @@ Pin an exact release version, never a branch:
 ## Release
 Manual `Publish` workflow on `main` with the input `version` (`X.Y.Z`). It must equal `VERSION_NAME` in
 `gradle.properties`, so bump that file first, in a pull request. The workflow runs in the environment `release`
-(limited to `main`, set up in `zodl-inc/github-config`). The 14 values and the Maven credentials are read from AWS by
-`zodl-inc/actions/aws-secrets`; nothing is stored on GitHub. In that environment the values are named
+(limited to `main`, set up in `zodl-inc/github-config`). The 14 required values and the Maven credentials are read from
+AWS by `zodl-inc/actions/aws-secrets`; nothing is stored on GitHub. Each job reads the 14 optional values in the same
+step, listed under the action's `optional` input: an absent one is exported empty (with a notice naming it), and any
+other read failure (access denied, throttling, network, a malformed value) fails the job. The next step,
+`python3 scripts/swift_values.py optional-summary`, prints which optional groups are set per network (names only,
+never a value) and fails on a partial group or any invalid value. In that environment the values are named
 `APP_CONFIG_OHTTP_<KEY>`, for example `APP_CONFIG_OHTTP_RELAY_URL_MAINNET` and
 `APP_CONFIG_OHTTP_INDEPENDENT_RELAY_URL_SHA256`, and the near value is
-`APP_CONFIG_NEAR_FEE_RECIPIENT`. All fourteen values live in the release environment's own container
+`APP_CONFIG_NEAR_FEE_RECIPIENT`. All values live in the release environment's own container
 `/github/zodl-aux-libraries/env/release`. Each is set with github-config's
 `scripts/secret-set.py zodl-aux-libraries/env/release NAME` (plain value from stdin, no trailing newline). Three jobs
 run in order:
 
 1. `preflight` checks the version (its form, that it equals `VERSION_NAME`, that it is not a tag yet), checks the real
    values against the Android rules too, and rehearses the whole Swift release with them. It publishes nothing.
-2. `publish-android` reads the names from `config/schema.json` (`scripts/appconfig.py env-names`), uploads
+2. `publish-android` reads the names from `config/schema.json` (`scripts/appconfig.py env-names --required`, then
+   `--optional`), uploads
    `com.zodl.android:app-config` to Maven Central and waits up to 60 minutes until Central serves the POM. It pushes no
    tag. `MAVEN_SIGNING_KEY_ASCII` is the SDK release's key: ASCII-armored without a passphrase, then base64-encoded.
 3. `publish-ios` builds the XCFramework, pushes the tag `X.Y.Z` on a release-only commit and creates the GitHub release
@@ -132,7 +169,8 @@ If `publish-ios` fails after `publish-android` succeeded:
 1. Add the key to `config/schema.json` (or a new group). `publish-android` reads every
    schema name, so each needs its mapping in step 2; `required: false` only lets the Kotlin generator accept an empty
    value. A new `ohttp` or `near` key, or a new group on the Swift side, also needs
-   `scripts/swift_values.py` (names and rules), `scripts/appconfig.py` (a new group's rule needs its own branch in
+   `scripts/swift_values.py` (names and rules; an optional key is also listed under the group's `optional` and in
+   `OPTIONAL_NAMES`, and read by the optional steps of `publish.yml`), `scripts/appconfig.py` (a new group's rule needs its own branch in
    `values()`), `scripts/test_workflows.py` (it keeps its own name list), the Swift API in
    `Sources/ZodlAppConfig/AppConfig.swift`, the name lists of `publish.yml` and `scripts/verify_release_package.sh`;
    a new per-network `ohttp` key is also a `FIELDS` entry in `swift_values.py` and, in `AppConfig.swift`, a
@@ -144,7 +182,7 @@ If `publish-ios` fails after `publish-android` succeeded:
 2. List `APP_CONFIG_<GROUP>_<KEY>` under `repos.zodl-aux-libraries.environments.release` in github-config's
    `secrets/secrets.yaml`, then set its value with `scripts/secret-set.py zodl-aux-libraries/env/release NAME`
    (external mappings are invisible to aws-secrets for this repo). The Swift jobs of `publish.yml` list the fourteen
-   `ohttp` and `near` names themselves.
+   required `ohttp` and `near` names and the fourteen optional ones themselves.
 3. Bump `VERSION_NAME` in `gradle.properties`, merge, run `Publish`, then bump the version in the apps.
 
 Anything published here is public and permanent. Only put values here that already ship inside the apps; access

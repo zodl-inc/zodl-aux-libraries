@@ -34,15 +34,38 @@ public enum AppConfig {
             /// `OhttpConfig::with_relay_weights_key` (zodl-ohttp-client 2.5.0 or later). Empty means the SDK reads no
             /// block and the relays keep equal shares.
             public let relayWeightsPublicKey: String
+            /// The optional values of the post-quantum path; each is empty when the release has none. When one is set,
+            /// the current pair is too (the release checks it). The Ed25519 key of the version 2 signed key
+            /// configuration, `ed25519:<generation>:<64 hex digits>`.
+            public let signingPublicKeyV2Ed25519: String
+            /// The SLH-DSA-SHA2-256s key of the version 2 signed key configuration,
+            /// `slh-dsa-sha2-256s:<generation>:<128 hex digits>`, same generation as `signingPublicKeyV2Ed25519`.
+            public let signingPublicKeyPQ: String
+            /// The successor pair, same formats and one generation of its own: both keys or neither.
+            public let signingPublicKeyV2Ed25519Next: String
+            public let signingPublicKeyPQNext: String
+            /// The lowest signing generation still accepted, decimal; empty means 0.
+            public let minSigningGeneration: String
+            /// The post-quantum floor, `none` or `pq1`; empty means `none`.
+            public let pqFloor: String
+            /// The ML-DSA-87 key of the network's relay weights block, `ml-dsa-87:<generation>:<5184 hex digits>`.
+            public let relayWeightsPublicKeyPQ: String
 
-            /// `relayURLs` defaults to `relayURL` alone, `relayWeightsPublicKey` to empty (no relay weights key).
+            /// `relayURLs` defaults to `relayURL` alone, `relayWeightsPublicKey` and the post-quantum values to empty.
             public init(
                 gatewayHost: String,
                 relayURL: String,
                 keysDNSName: String,
                 signingPublicKey: String,
                 relayURLs: String? = nil,
-                relayWeightsPublicKey: String = ""
+                relayWeightsPublicKey: String = "",
+                signingPublicKeyV2Ed25519: String = "",
+                signingPublicKeyPQ: String = "",
+                signingPublicKeyV2Ed25519Next: String = "",
+                signingPublicKeyPQNext: String = "",
+                minSigningGeneration: String = "",
+                pqFloor: String = "",
+                relayWeightsPublicKeyPQ: String = ""
             ) {
                 self.gatewayHost = gatewayHost
                 self.relayURL = relayURL
@@ -50,24 +73,33 @@ public enum AppConfig {
                 self.signingPublicKey = signingPublicKey
                 self.relayURLs = relayURLs ?? relayURL
                 self.relayWeightsPublicKey = relayWeightsPublicKey
+                self.signingPublicKeyV2Ed25519 = signingPublicKeyV2Ed25519
+                self.signingPublicKeyPQ = signingPublicKeyPQ
+                self.signingPublicKeyV2Ed25519Next = signingPublicKeyV2Ed25519Next
+                self.signingPublicKeyPQNext = signingPublicKeyPQNext
+                self.minSigningGeneration = minSigningGeneration
+                self.pqFloor = pqFloor
+                self.relayWeightsPublicKeyPQ = relayWeightsPublicKeyPQ
             }
         }
 
         public static let mainnet: NetworkValues? = decode(key: EncodedValues.key, network: EncodedValues.mainnet)
         public static let testnet: NetworkValues? = decode(key: EncodedValues.key, network: EncodedValues.testnet)
 
-        /// Decodes one network as `scripts/swift_values.py` writes it: six values in the order gateway host, relay URL,
-        /// keys DNS name, signing public key, relay list and relay weights public key, each value's UTF-8 bytes XORed with the key, byte `i` with
-        /// `key[i % key.count]`. Nil when the network is absent, the key is empty, there are not exactly six values, or
-        /// a value does not decode to UTF-8.
+        /// Decodes one network as `scripts/swift_values.py` writes it: thirteen values in the order gateway host, relay
+        /// URL, keys DNS name, signing public key, relay list, relay weights public key, then the post-quantum values
+        /// (version 2 Ed25519 key, SLH-DSA key, their successors, minimum signing generation, post-quantum floor, ML-DSA
+        /// relay weights key; an absent one is empty), each value's UTF-8 bytes XORed with the key, byte `i` with
+        /// `key[i % key.count]`. Nil when the network is absent, the key is empty, there are not exactly thirteen values,
+        /// or a value does not decode to UTF-8.
         static func decode(key: [UInt8], network: [[UInt8]]?) -> NetworkValues? {
-            guard let network, network.count == 6, !key.isEmpty else {
+            guard let network, network.count == 13, !key.isEmpty else {
                 return nil
             }
             let values = network.compactMap { value in
                 String(bytes: value.enumerated().map { index, byte in byte ^ key[index % key.count] }, encoding: .utf8)
             }
-            guard values.count == 6 else {
+            guard values.count == 13 else {
                 return nil
             }
             return NetworkValues(
@@ -76,7 +108,14 @@ public enum AppConfig {
                 keysDNSName: values[2],
                 signingPublicKey: values[3],
                 relayURLs: values[4],
-                relayWeightsPublicKey: values[5]
+                relayWeightsPublicKey: values[5],
+                signingPublicKeyV2Ed25519: values[6],
+                signingPublicKeyPQ: values[7],
+                signingPublicKeyV2Ed25519Next: values[8],
+                signingPublicKeyPQNext: values[9],
+                minSigningGeneration: values[10],
+                pqFloor: values[11],
+                relayWeightsPublicKeyPQ: values[12]
             )
         }
 

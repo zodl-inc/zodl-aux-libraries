@@ -22,13 +22,19 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 WORKFLOWS = ROOT / ".github" / "workflows"
-AWS_ACTION = "zodl-inc/actions/aws-secrets@1089c3325c069e5cdd6ae5aa625006c850388c56"
+AWS_ACTION = "zodl-inc/actions/aws-secrets@7a9e31ad765f5f9a10c3de1be1549c6f6b1536aa"
 NAMES = [
     "APP_CONFIG_OHTTP_%s_%s" % (field, network)
     for network in ("MAINNET", "TESTNET")
     for field in ("GATEWAY_HOST", "RELAY_URL", "KEYS_DNS_NAME", "SIGNING_PUBKEY", "RELAY_URLS", "RELAY_WEIGHTS_PUBKEY")
 ]
 ALL_NAMES = NAMES + ["APP_CONFIG_OHTTP_INDEPENDENT_RELAY_URL_SHA256", "APP_CONFIG_NEAR_FEE_RECIPIENT"]
+OPTIONAL_NAMES = [
+    "APP_CONFIG_OHTTP_%s_%s" % (field, network)
+    for network in ("MAINNET", "TESTNET")
+    for field in ("SIGNING_PUBKEY_V2_ED25519", "SIGNING_PUBKEY_PQ", "SIGNING_PUBKEY_V2_ED25519_NEXT",
+                  "SIGNING_PUBKEY_PQ_NEXT", "MIN_SIGNING_GENERATION", "PQ_FLOOR", "RELAY_WEIGHTS_PUBKEY_PQ")
+]
 
 
 def read(name):
@@ -114,7 +120,7 @@ class PublishWorkflowTest(unittest.TestCase):
         android = job(self.text, "publish-android")
         self.assertIn(AWS_ACTION, android)
         self.assertIn("id-token: write", android)
-        self.assertIn("python3 scripts/appconfig.py env-names", android)
+        self.assertIn("python3 scripts/appconfig.py env-names --required", android)
         self.assertIn("secrets: ${{ steps.names.outputs.list }}", android)
         for mapping in ("ORG_GRADLE_PROJECT_mavenCentralUsername=MAVEN_CENTRAL_USERNAME",
                         "ORG_GRADLE_PROJECT_mavenCentralPassword=MAVEN_CENTRAL_PASSWORD",
@@ -124,9 +130,50 @@ class PublishWorkflowTest(unittest.TestCase):
         self.assertLess(android.index(AWS_ACTION), android.index("publishAndReleaseToMavenCentral"))
 
     def test_the_schema_names_are_the_fourteen_values_of_the_swift_jobs(self):
-        names = subprocess.run([sys.executable, "-B", str(ROOT / "scripts" / "appconfig.py"), "env-names"],
+        names = subprocess.run([sys.executable, "-B", str(ROOT / "scripts" / "appconfig.py"), "env-names", "--required"],
                                capture_output=True, text=True, check=True).stdout.split()
         self.assertEqual(names, ALL_NAMES)
+
+    def test_the_optional_schema_names_are_the_fourteen_optional_values_of_the_swift_jobs(self):
+        names = subprocess.run([sys.executable, "-B", str(ROOT / "scripts" / "appconfig.py"), "env-names", "--optional"],
+                               capture_output=True, text=True, check=True).stdout.split()
+        self.assertEqual(names, OPTIONAL_NAMES)
+
+    def test_no_step_may_fail(self):
+        self.assertNotIn("continue-on-error", self.text)
+
+    def test_every_job_reads_the_optional_values_in_its_one_aws_step_marked_optional(self):
+        for name in ("preflight", "publish-android", "publish-ios"):
+            body = job(self.text, name)
+            steps = body.split("\n      - ")
+            aws = [step for step in steps if AWS_ACTION in step]
+            self.assertEqual(len(aws), 1, name)
+            step = aws[0]
+            if name == "publish-android":
+                self.assertIn("secrets: ${{ steps.names.outputs.list }}", step)
+                self.assertIn("optional: ${{ steps.names.outputs.optional }}", step)
+                names_step = next(s for s in steps if "id: names" in s)
+                list_part = names_step.split('echo "optional<<EOF_NAMES"')[0]
+                self.assertIn("python3 scripts/appconfig.py env-names --optional", list_part)
+                self.assertIn("python3 scripts/appconfig.py env-names --optional",
+                              names_step.split('echo "optional<<EOF_NAMES"')[1])
+            else:
+                secrets = step.split("secrets: |")[1].split("optional: |")[0]
+                optional = step.split("optional: |")[1].split("vars: |")[0].split()
+                self.assertEqual(optional, OPTIONAL_NAMES, name)
+                for value_name in ALL_NAMES + OPTIONAL_NAMES:
+                    self.assertIn(value_name, secrets.split(), name)
+                for value_name in ALL_NAMES:
+                    self.assertNotIn(value_name, optional, name)
+
+    def test_every_job_prints_the_optional_summary_after_reading_and_before_using_the_values(self):
+        summary = "python3 scripts/swift_values.py optional-summary"
+        for name, first_use in (("preflight", "scripts/appconfig.py kotlin"), ("publish-android", "scripts/appconfig.py digest"),
+                                ("publish-ios", "scripts/appconfig.py digest")):
+            body = job(self.text, name)
+            self.assertEqual(body.count(summary), 1, name)
+            self.assertLess(body.index(AWS_ACTION), body.index(summary), name)
+            self.assertLess(body.index(summary), body.index(first_use), name)
 
     def test_preflight_also_applies_the_android_rules_and_ios_checks_the_android_digest(self):
         preflight = job(self.text, "preflight")
