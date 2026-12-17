@@ -115,6 +115,36 @@ import Testing
     @Test func decodeReturnsNilWithoutAKey() {
         #expect(AppConfig.Ohttp.decode(key: [], network: encoded(example)) == nil)
     }
+
+    @Test func thePostQuantumSwitchIsOffByDefault() {
+        let single = AppConfig.Ohttp.NetworkValues(
+            gatewayHost: "g.example", relayURL: "https://r.example/relay", keysDNSName: "k.example", signingPublicKey: "00"
+        )
+        #expect(single.postQuantumEnabled == false)
+        #expect(AppConfig.Ohttp.decode(key: key, network: encoded(example))?.postQuantumEnabled == false)
+    }
+
+    @Test func thePostQuantumSwitchDecodesOnWithTheVersion2Values() {
+        #expect(AppConfig.Ohttp.decode(key: key, network: encoded(example), postQuantumEnabled: true)?.postQuantumEnabled == true)
+    }
+
+    @Test func thePostQuantumSwitchStaysOffWithoutTheVersion2Values() {
+        let without = AppConfig.Ohttp.NetworkValues(
+            gatewayHost: example.gatewayHost,
+            relayURL: example.relayURL,
+            keysDNSName: example.keysDNSName,
+            signingPublicKey: example.signingPublicKey,
+            relayURLs: example.relayURLs,
+            relayWeightsPublicKey: example.relayWeightsPublicKey
+        )
+        #expect(AppConfig.Ohttp.decode(key: key, network: encoded(without), postQuantumEnabled: true)?.postQuantumEnabled == false)
+    }
+
+    @Test func theExampleBuildCarriesTheSwitchOfItsGenerator() {
+        // swift-tests generates the example values: a network with the v2 values and its switch on decodes on.
+        #expect(AppConfig.Ohttp.mainnet?.postQuantumEnabled == EncodedValues.mainnetPostQuantumEnabled)
+        #expect(AppConfig.Ohttp.testnet?.postQuantumEnabled == EncodedValues.testnetPostQuantumEnabled)
+    }
 }
 
 @Suite struct IndependentRelaysTests {

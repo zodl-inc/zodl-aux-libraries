@@ -50,8 +50,14 @@ public enum AppConfig {
             public let pqFloor: String
             /// The ML-DSA-87 key of the network's relay weights block, `ml-dsa-87:<generation>:<5184 hex digits>`.
             public let relayWeightsPublicKeyPQ: String
+            /// The switch of the post-quantum path for this network: true only when the release turned it on and carries
+            /// the version 2 signed key configuration values (`signingPublicKeyV2Ed25519`, `signingPublicKeyPQ`,
+            /// `minSigningGeneration`, `pqFloor`). False in a build without it, so an older or empty configuration keeps
+            /// the path off.
+            public let postQuantumEnabled: Bool
 
-            /// `relayURLs` defaults to `relayURL` alone, `relayWeightsPublicKey` and the post-quantum values to empty.
+            /// `relayURLs` defaults to `relayURL` alone, `relayWeightsPublicKey` and the post-quantum values to empty,
+            /// `postQuantumEnabled` to false.
             public init(
                 gatewayHost: String,
                 relayURL: String,
@@ -65,7 +71,8 @@ public enum AppConfig {
                 signingPublicKeyPQNext: String = "",
                 minSigningGeneration: String = "",
                 pqFloor: String = "",
-                relayWeightsPublicKeyPQ: String = ""
+                relayWeightsPublicKeyPQ: String = "",
+                postQuantumEnabled: Bool = false
             ) {
                 self.gatewayHost = gatewayHost
                 self.relayURL = relayURL
@@ -80,19 +87,29 @@ public enum AppConfig {
                 self.minSigningGeneration = minSigningGeneration
                 self.pqFloor = pqFloor
                 self.relayWeightsPublicKeyPQ = relayWeightsPublicKeyPQ
+                self.postQuantumEnabled = postQuantumEnabled
             }
         }
 
-        public static let mainnet: NetworkValues? = decode(key: EncodedValues.key, network: EncodedValues.mainnet)
-        public static let testnet: NetworkValues? = decode(key: EncodedValues.key, network: EncodedValues.testnet)
+        public static let mainnet: NetworkValues? = decode(
+            key: EncodedValues.key,
+            network: EncodedValues.mainnet,
+            postQuantumEnabled: EncodedValues.mainnetPostQuantumEnabled
+        )
+        public static let testnet: NetworkValues? = decode(
+            key: EncodedValues.key,
+            network: EncodedValues.testnet,
+            postQuantumEnabled: EncodedValues.testnetPostQuantumEnabled
+        )
 
         /// Decodes one network as `scripts/swift_values.py` writes it: thirteen values in the order gateway host, relay
         /// URL, keys DNS name, signing public key, relay list, relay weights public key, then the post-quantum values
         /// (version 2 Ed25519 key, SLH-DSA key, their successors, minimum signing generation, post-quantum floor, ML-DSA
         /// relay weights key; an absent one is empty), each value's UTF-8 bytes XORed with the key, byte `i` with
         /// `key[i % key.count]`. Nil when the network is absent, the key is empty, there are not exactly thirteen values,
-        /// or a value does not decode to UTF-8.
-        static func decode(key: [UInt8], network: [[UInt8]]?) -> NetworkValues? {
+        /// or a value does not decode to UTF-8. `postQuantumEnabled` is the release's switch of the network; the decoded
+        /// switch is on only when it is and the four version 2 values are not empty.
+        static func decode(key: [UInt8], network: [[UInt8]]?, postQuantumEnabled: Bool = false) -> NetworkValues? {
             guard let network, network.count == 13, !key.isEmpty else {
                 return nil
             }
@@ -115,7 +132,8 @@ public enum AppConfig {
                 signingPublicKeyPQNext: values[9],
                 minSigningGeneration: values[10],
                 pqFloor: values[11],
-                relayWeightsPublicKeyPQ: values[12]
+                relayWeightsPublicKeyPQ: values[12],
+                postQuantumEnabled: postQuantumEnabled && ![values[6], values[7], values[10], values[11]].contains("")
             )
         }
 
