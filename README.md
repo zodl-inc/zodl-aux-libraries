@@ -92,6 +92,15 @@ generation; the Ed25519 key is a valid point that is not of small order; the gen
 more (the client refuses 0). No key may equal a key of the other network
 (the generations and floors may). The apps treat the seven as one set: an invalid set is ignored as a whole.
 
+### Post-quantum switches
+`config/flags.json` holds one committed switch per network, `ohttp.PQ_ENABLED_<NET>` (`true` or `false`). They are not
+secrets and are not read from AWS. The generators expose them as `AppConfig.Ohttp.PQ_ENABLED_<NET>` (Kotlin, `Boolean`)
+and `AppConfig.Ohttp.NetworkValues.postQuantumEnabled` (Swift). A switch comes out `true` only when it is `true` in the
+file and the release carries the network's v2 group; a missing file or key, or absent v2 values, gives `false`, and a
+build without values (`main`) is `false` on both networks. Any other value in the file fails the generators.
+`optional-summary` prints the resulting state per network. The apps still validate the values and keep the path off
+when they are invalid. Changing a switch is a new version, like a value.
+
 ## Swift package
 Product `ZodlAppConfig`, for iOS 16 and macOS 14, arm64 only (devices, the simulator on Apple silicon, and Mac).
 
