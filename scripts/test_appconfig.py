@@ -146,6 +146,9 @@ class RealSchemaTest(unittest.TestCase):
                 key = name[len("APP_CONFIG_OHTTP_"):]
                 self.assertIn('        const val %s: String = "%s"\n' % (key, value), text)
         self.assertIn('    object Near {\n        const val FEE_RECIPIENT: String = "fee-recipient.example"\n', text)
+        flags, _ = swift_values.load_flags()
+        for network in swift_values.NETWORKS:
+            self.assertIn("        const val PQ_ENABLED_%s: Boolean = %s\n" % (network, str(flags[network]).lower()), text)
 
     def test_near_value_follows_the_near_rule(self):
         name = "APP_CONFIG_NEAR_FEE_RECIPIENT"
@@ -204,6 +207,9 @@ class RealSchemaTest(unittest.TestCase):
             text = fh.read()
         for name in swift_values.OPTIONAL_NAMES:
             self.assertIn('        const val %s: String = ""\n' % name[len("APP_CONFIG_OHTTP_"):], text)
+        # Without the v2 group the post-quantum path is off, whatever config/flags.json says.
+        self.assertIn("        const val PQ_ENABLED_MAINNET: Boolean = false\n", text)
+        self.assertIn("        const val PQ_ENABLED_TESTNET: Boolean = false\n", text)
 
     def test_the_post_quantum_values_follow_the_swift_release_rules(self):
         name = "APP_CONFIG_OHTTP_PQ_FLOOR_TESTNET"
@@ -284,6 +290,60 @@ class SecretsGuardTest(unittest.TestCase):
                 if name.endswith((".yml", ".yaml")):
                     with open(os.path.join(directory, name)) as fh:
                         self.assertEqual(check_no_committed_values.secret_references(fh.read()), [], name)
+
+
+class SwitchesTest(unittest.TestCase):
+    """The post-quantum switches of config/flags.json in the Kotlin source and the digest, on a copy of the tree."""
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.tmp)
+        shutil.copytree(SCRIPTS, os.path.join(self.tmp, "scripts"), ignore=shutil.ignore_patterns("__pycache__"))
+        os.makedirs(os.path.join(self.tmp, "config"))
+        shutil.copy(os.path.join(ROOT, "config", "schema.json"), os.path.join(self.tmp, "config", "schema.json"))
+        self.out = os.path.join(self.tmp, "gen")
+        self.kt = os.path.join(self.out, "com", "zodl", "appconfig", "AppConfig.kt")
+
+    def write_flags(self, text):
+        with open(os.path.join(self.tmp, "config", "flags.json"), "w") as fh:
+            fh.write(text)
+
+    def switches(self, env=swift_values.EXAMPLE_VALUES):
+        r = run_generator(self.tmp, env, "kotlin", self.out)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        with open(self.kt) as fh:
+            text = fh.read()
+        return [line.strip() for line in text.splitlines() if "PQ_ENABLED_" in line]
+
+    def test_without_the_file_both_networks_are_off(self):
+        self.assertEqual(self.switches(), ["const val PQ_ENABLED_MAINNET: Boolean = false",
+                                           "const val PQ_ENABLED_TESTNET: Boolean = false"])
+
+    def test_a_switch_turns_on_only_its_network(self):
+        self.write_flags('{"ohttp": {"PQ_ENABLED_MAINNET": false, "PQ_ENABLED_TESTNET": true}}')
+        self.assertEqual(self.switches(), ["const val PQ_ENABLED_MAINNET: Boolean = false",
+                                           "const val PQ_ENABLED_TESTNET: Boolean = true"])
+
+    def test_a_switch_without_the_v2_group_stays_off(self):
+        self.write_flags('{"ohttp": {"PQ_ENABLED_MAINNET": true, "PQ_ENABLED_TESTNET": true}}')
+        env = {n: v for n, v in swift_values.EXAMPLE_VALUES.items()
+               if not (n in swift_values.OPTIONAL_NAMES and n.endswith("_MAINNET"))}
+        self.assertEqual(self.switches(env), ["const val PQ_ENABLED_MAINNET: Boolean = false",
+                                              "const val PQ_ENABLED_TESTNET: Boolean = true"])
+
+    def test_a_bad_switch_fails(self):
+        self.write_flags('{"ohttp": {"PQ_ENABLED_MAINNET": "yes"}}')
+        r = run_generator(self.tmp, swift_values.EXAMPLE_VALUES, "kotlin", self.out)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("PQ_ENABLED_MAINNET", r.stderr)
+        self.assertFalse(os.path.exists(self.kt))
+
+    def test_the_digest_covers_the_switches(self):
+        off = run_generator(self.tmp, swift_values.EXAMPLE_VALUES, "digest")
+        self.write_flags('{"ohttp": {"PQ_ENABLED_TESTNET": true}}')
+        on = run_generator(self.tmp, swift_values.EXAMPLE_VALUES, "digest")
+        self.assertEqual((off.returncode, on.returncode), (0, 0), off.stderr + on.stderr)
+        self.assertNotEqual(off.stdout, on.stdout)
 
 
 class LicenseHeaderTest(unittest.TestCase):
