@@ -1,0 +1,7 @@
+{
+  "_comment": "Release switches, not secrets: committed here, read by scripts/swift_values.py and scripts/appconfig.py. ohttp.PQ_ENABLED_<NET> turns the post-quantum path of a network on in the apps; the generated value is true only when the switch is true AND the release carries the network's v2 signing group. A missing file or key is false.",
+  "ohttp": {
+    "PQ_ENABLED_MAINNET": true,
+    "PQ_ENABLED_TESTNET": true
+  }
+}

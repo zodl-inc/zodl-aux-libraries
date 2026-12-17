@@ -35,6 +35,8 @@ ALL_NAMES = swift_values.ALL_NAMES
 OPTIONAL = swift_values.OPTIONAL_NAMES
 REQUIRED = [name for name in OHTTP_NAMES if name not in OPTIONAL]
 NEAR = "APP_CONFIG_NEAR_FEE_RECIPIENT"
+FLAGS, FLAGS_PROBLEM = swift_values.load_flags()
+ON = {"MAINNET": True, "TESTNET": True}
 
 
 def pq(field, network="MAINNET"):
@@ -404,8 +406,67 @@ class EncodeTest(unittest.TestCase):
             "    static let testnet: [[UInt8]]? = nil",
             "    static let ohttpShared: [[UInt8]]? = nil",
             "    static let near: [[UInt8]]? = nil",
+            "    static let mainnetPostQuantumEnabled: Bool = false",
+            "    static let testnetPostQuantumEnabled: Bool = false",
             "}",
         ]) + "\n")
+
+    def test_without_switches_the_post_quantum_path_is_off(self):
+        source = swift_values.encode(EXAMPLE)
+        self.assertIn("    static let mainnetPostQuantumEnabled: Bool = false\n", source)
+        self.assertIn("    static let testnetPostQuantumEnabled: Bool = false\n", source)
+
+    def test_a_switch_is_on_only_with_the_v2_group_of_its_network(self):
+        source = swift_values.encode(EXAMPLE, ON)
+        self.assertIn("    static let mainnetPostQuantumEnabled: Bool = true\n", source)
+        self.assertIn("    static let testnetPostQuantumEnabled: Bool = true\n", source)
+        source = swift_values.encode({n: without_pq("TESTNET").get(n, "") for n in ALL_NAMES}, ON)
+        self.assertIn("    static let mainnetPostQuantumEnabled: Bool = true\n", source)
+        self.assertIn("    static let testnetPostQuantumEnabled: Bool = false\n", source)
+        source = swift_values.encode(EXAMPLE, {"MAINNET": False, "TESTNET": True})
+        self.assertIn("    static let mainnetPostQuantumEnabled: Bool = false\n", source)
+        self.assertIn("    static let testnetPostQuantumEnabled: Bool = true\n", source)
+
+    def test_the_switches_do_not_change_the_key_or_the_values(self):
+        self.assertEqual(parse_arrays(swift_values.encode(EXAMPLE)), parse_arrays(swift_values.encode(EXAMPLE, ON)))
+
+
+class FlagsTest(unittest.TestCase):
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.path = os.path.join(self.folder.name, "flags.json")
+
+    def load(self, text):
+        with open(self.path, "w") as handle:
+            handle.write(text)
+        return swift_values.load_flags(self.path)
+
+    def test_the_committed_switches_are_valid(self):
+        self.assertIsNone(FLAGS_PROBLEM)
+        self.assertEqual(set(FLAGS), set(swift_values.NETWORKS))
+
+    def test_a_missing_file_or_key_is_off(self):
+        self.assertEqual(swift_values.load_flags(self.path + ".absent"), ({"MAINNET": False, "TESTNET": False}, None))
+        self.assertEqual(self.load("{}"), ({"MAINNET": False, "TESTNET": False}, None))
+        self.assertEqual(self.load('{"ohttp": {"PQ_ENABLED_TESTNET": true}}'),
+                         ({"MAINNET": False, "TESTNET": True}, None))
+
+    def test_anything_but_a_boolean_is_a_problem_and_all_off(self):
+        for text in ('{"ohttp": {"PQ_ENABLED_MAINNET": "true"}}', '{"ohttp": {"PQ_ENABLED_MAINNET": 1}}',
+                     '{"ohttp": {"PQ_ENABLED_MAINNET": null}}', '{"ohttp": {"PQ_ENABLED": true}}',
+                     '{"ohttp": []}', "[]", "{"):
+            flags, problem = self.load(text)
+            self.assertEqual(flags, {"MAINNET": False, "TESTNET": False}, text)
+            self.assertIsNotNone(problem, text)
+
+    def test_post_quantum_enabled_needs_the_switch_and_the_v2_group(self):
+        self.assertEqual(swift_values.post_quantum_enabled(ON, EXAMPLE), ON)
+        self.assertEqual(swift_values.post_quantum_enabled(None, EXAMPLE), {"MAINNET": False, "TESTNET": False})
+        self.assertEqual(swift_values.post_quantum_enabled(ON, without_pq("MAINNET")),
+                         {"MAINNET": False, "TESTNET": True})
+        partial = {n: v for n, v in EXAMPLE.items() if n != pq("PQ_FLOOR")}
+        self.assertEqual(swift_values.post_quantum_enabled(ON, partial), {"MAINNET": False, "TESTNET": True})
 
 
 class CommandTest(unittest.TestCase):
@@ -418,7 +479,7 @@ class CommandTest(unittest.TestCase):
         result = run(["generate", "--mode", "release", "--output", self.output], EXAMPLE)
         self.assertEqual(result.returncode, 0)
         with open(self.output, encoding="utf-8") as handle:
-            self.assertEqual(handle.read(), swift_values.encode(EXAMPLE))
+            self.assertEqual(handle.read(), swift_values.encode(EXAMPLE, FLAGS))
         self.assertEqual(result.stdout, "")
         self.assertEqual(result.stderr, "")
 
@@ -454,7 +515,7 @@ class CommandTest(unittest.TestCase):
         result = run(["generate", "--mode", "example", "--output", self.output], env)
         self.assertEqual(result.returncode, 0)
         with open(self.output, encoding="utf-8") as handle:
-            self.assertEqual(handle.read(), swift_values.encode(EXAMPLE))
+            self.assertEqual(handle.read(), swift_values.encode(EXAMPLE, FLAGS))
         result = run(["generate", "--mode", "none", "--output", self.output], env)
         self.assertEqual(result.returncode, 0)
         with open(self.output, encoding="utf-8") as handle:
@@ -466,7 +527,9 @@ class CommandTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         with open(self.output, encoding="utf-8") as handle:
             text = handle.read()
-        self.assertEqual(text, swift_values.encode({n: env.get(n, "") for n in ALL_NAMES}))
+        self.assertEqual(text, swift_values.encode({n: env.get(n, "") for n in ALL_NAMES}, FLAGS))
+        self.assertIn("    static let mainnetPostQuantumEnabled: Bool = false\n", text)
+        self.assertIn("    static let testnetPostQuantumEnabled: Bool = false\n", text)
         self.assertEqual(sum(line == "        []," for line in text.splitlines()), len(OPTIONAL))
 
     def test_optional_summary_names_the_groups_per_network(self):
@@ -486,6 +549,8 @@ class CommandTest(unittest.TestCase):
             "TESTNET v2 signing group: present",
             "TESTNET successor pair: absent",
             "TESTNET ML-DSA-87 relay weights key: present",
+            "MAINNET post-quantum path: %s" % ("on" if FLAGS["MAINNET"] else "off"),
+            "TESTNET post-quantum path: %s" % ("on" if FLAGS["TESTNET"] else "off"),
         ])
         self.assertIn("(SIGNING_PUBKEY_V2_ED25519_MAINNET, SIGNING_PUBKEY_PQ_MAINNET, MIN_SIGNING_GENERATION_MAINNET, "
                       "PQ_FLOOR_MAINNET)", lines[0])
@@ -515,7 +580,9 @@ class CommandTest(unittest.TestCase):
         env = {n: v for n, v in EXAMPLE.items() if n not in OPTIONAL}
         result = run(["optional-summary"], env)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue(all(": absent (" in line for line in result.stdout.splitlines()))
+        lines = result.stdout.splitlines()
+        self.assertTrue(all(": absent (" in line for line in lines[:-2]))
+        self.assertTrue(all(" post-quantum path: off (" in line for line in lines[-2:]))
 
     def test_example_env_prints_the_twenty_eight_exports(self):
         result = run(["example-env"], {})

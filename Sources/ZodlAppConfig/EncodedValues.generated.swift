@@ -5,4 +5,6 @@ enum EncodedValues {
     static let testnet: [[UInt8]]? = nil
     static let ohttpShared: [[UInt8]]? = nil
     static let near: [[UInt8]]? = nil
+    static let mainnetPostQuantumEnabled: Bool = false
+    static let testnetPostQuantumEnabled: Bool = false
 }
