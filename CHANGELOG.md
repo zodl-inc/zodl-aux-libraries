@@ -1,8 +1,8 @@
 # Changelog
 
 ## [Unreleased]
-- ohttp: `config/flags.json` with an unknown top-level key (a misspelled `ohttp` group) or an unknown network now fails
-  the generators instead of turning both switches off.
+- ohttp: `config/flags.json` with an unknown top-level key (a misspelled `ohttp` group) now fails the generators
+  instead of turning both switches off (unknown `ohttp` keys, an unknown network included, already failed).
 - release: `scripts/verify_release_package.sh` also checks the packaged post-quantum switches against
   `config/flags.json` and the v2 group rule.
 - tests: a plain `swift test` on a tree without values passes again; CI runs it before the example-values run.
