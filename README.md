@@ -97,7 +97,9 @@ more (the client refuses 0). No key may equal a key of the other network
 secrets and are not read from AWS. The generators expose them as `AppConfig.Ohttp.PQ_ENABLED_<NET>` (Kotlin, `Boolean`)
 and `AppConfig.Ohttp.NetworkValues.postQuantumEnabled` (Swift). A switch comes out `true` only when it is `true` in the
 file and the release carries the network's v2 group; a missing file or key, or absent v2 values, gives `false`, and a
-build without values (`main`) is `false` on both networks. Any other value in the file fails the generators.
+build without values (`main`) is `false` on both networks. Any other value, a top-level key other than `ohttp` and
+`_comment`, or an `ohttp` key other than the two switches (a misspelled group or an unknown network) fails the
+generators. `scripts/verify_release_package.sh` checks the packaged switches against the file and that rule.
 `optional-summary` prints the resulting state per network. The apps still validate the values and keep the path off
 when they are invalid. Changing a switch is a new version, like a value.
 

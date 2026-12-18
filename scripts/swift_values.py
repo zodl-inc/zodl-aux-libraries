@@ -21,6 +21,8 @@ XOR-encoded into one generated Swift file, with the post-quantum switches of con
 Commands:
   generate --mode release|example|none [--output PATH]
   example-env     print export lines for the public example values
+  flags-env       print export lines VERIFY_PQ_ENABLED_<NET>=true|false of the switches of config/flags.json as
+                  written (before the v2 group rule); fails on a bad file (scripts/verify_release_package.sh)
   optional-summary
                   print which optional groups are set per network (names only) and check all values; fails on a
                   partial group or any other problem (the Publish jobs run it after reading the values)
@@ -64,6 +66,8 @@ DEFAULT_OUTPUT = os.path.join(ROOT, "Sources", "ZodlAppConfig", "EncodedValues.g
 # The committed release switches: not secret, so they live in the repository, not with the values.
 FLAGS_FILE = os.path.join(ROOT, "config", "flags.json")
 FLAG_KEYS = tuple("PQ_ENABLED_%s" % network for network in NETWORKS)
+# The only top-level keys of config/flags.json: a misspelled group must fail, not turn every switch off.
+FLAG_GROUPS = ("_comment", "ohttp")
 
 EXAMPLE_VALUES = {
     "APP_CONFIG_OHTTP_GATEWAY_HOST_MAINNET": "ohttp-gateway.example",
@@ -505,7 +509,8 @@ def validate_release(values):
 
 def load_flags(path=FLAGS_FILE):
     """The post-quantum switches of config/flags.json as ({network: bool}, problem). A missing file, group or key is
-    off; a value other than true or false, or an unknown key, is a problem (and every switch is off)."""
+    off; a value other than true or false, an unknown top-level key or an unknown ohttp key (a network without a switch
+    included) is a problem (and every switch is off)."""
     off = {network: False for network in NETWORKS}
     try:
         with open(path) as handle:
@@ -514,7 +519,12 @@ def load_flags(path=FLAGS_FILE):
         return off, None
     except (OSError, ValueError):
         return off, "not readable JSON"
-    ohttp = data.get("ohttp", {}) if isinstance(data, dict) else None
+    if not isinstance(data, dict):
+        return off, "the file must be an object"
+    unknown = sorted(set(data) - set(FLAG_GROUPS))
+    if unknown:
+        return off, "unknown top-level key %s" % ", ".join(unknown)
+    ohttp = data.get("ohttp", {})
     if not isinstance(ohttp, dict):
         return off, "ohttp must be an object"
     unknown = sorted(set(ohttp) - set(FLAG_KEYS))
@@ -655,6 +665,16 @@ def command_optional_summary(args):
     return 1 if problems else 0
 
 
+def command_flags_env(args):
+    flags, problem = load_flags()
+    if problem:
+        print("error: config/flags.json: %s" % problem, file=sys.stderr)
+        return 1
+    for network in NETWORKS:
+        print("export VERIFY_PQ_ENABLED_%s=%s" % (network, "true" if flags[network] else "false"))
+    return 0
+
+
 def command_example_env(args):
     for name in ALL_NAMES:
         print("export %s='%s'" % (name, EXAMPLE_VALUES[name]))
@@ -670,6 +690,8 @@ def main(argv):
     generate.set_defaults(run=command_generate)
     example_env = sub.add_parser("example-env")
     example_env.set_defaults(run=command_example_env)
+    flags_env = sub.add_parser("flags-env")
+    flags_env.set_defaults(run=command_flags_env)
     summary = sub.add_parser("optional-summary")
     summary.set_defaults(run=command_optional_summary)
     args = parser.parse_args(argv)

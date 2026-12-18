@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased]
+- ohttp: `config/flags.json` with an unknown top-level key (a misspelled `ohttp` group) or an unknown network now fails
+  the generators instead of turning both switches off.
+- release: `scripts/verify_release_package.sh` also checks the packaged post-quantum switches against
+  `config/flags.json` and the v2 group rule.
+- tests: a plain `swift test` on a tree without values passes again; CI runs it before the example-values run.
+
 ## 1.4.0
 - ohttp: post-quantum switch per network, `AppConfig.Ohttp.PQ_ENABLED_MAINNET` / `PQ_ENABLED_TESTNET` (Kotlin) and
   `AppConfig.Ohttp.NetworkValues.postQuantumEnabled` (Swift), from the committed `config/flags.json`. True only when the
