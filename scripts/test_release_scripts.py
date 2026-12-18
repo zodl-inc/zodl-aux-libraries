@@ -18,12 +18,17 @@ import hashlib
 import os
 import re
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = ROOT / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+
+import swift_values  # noqa: E402
+
 GIT = {"PATH": os.environ["PATH"], "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull,
        "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
        "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid"}
@@ -211,6 +216,19 @@ class VerifyReleasePackageTest(unittest.TestCase):
         lines = [line for line in text.splitlines() if line.startswith("let differing")]
         statement = text[text.index(lines[0]):].split("if differing.isEmpty", 1)[0]
         self.assertIn("sharedDifferences()", statement)
+
+    def test_the_consumer_also_checks_the_post_quantum_switches(self):
+        text = (SCRIPTS / "verify_release_package.sh").read_text()
+        self.assertIn("swift_values.py\" flags-env", text)
+        self.assertIn("values?.postQuantumEnabled", text)
+        # The presence rule: the expected switch needs the v2 group of the environment, the packaged one the packaged
+        # v2 values.
+        body = text.split("func switchDifferences", 1)[1].split("func sharedDifferences")[0]
+        self.assertIn("let v2Group = [%s]" % ", ".join('"%s"' % f for f in swift_values.V2_GROUP), body)
+        lines = [line for line in text.splitlines() if line.startswith("let differing")]
+        statement = text[text.index(lines[0]):].split("if differing.isEmpty", 1)[0]
+        self.assertIn('switchDifferences("MAINNET", AppConfig.Ohttp.mainnet)', statement)
+        self.assertIn('switchDifferences("TESTNET", AppConfig.Ohttp.testnet)', statement)
 
 
 class CheckVersionTest(unittest.TestCase):

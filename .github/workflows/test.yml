@@ -52,6 +52,9 @@ jobs:
         with: { persist-credentials: false }
       - name: Select the Xcode in .xcode-version
         run: scripts/select_xcode.sh >> "$GITHUB_ENV"
+      # A plain `swift test` on the committed tree (no values) must pass too.
+      - name: Unit tests without values
+        run: swift test
       - name: Unit tests with the example values
         run: |
           set -euo pipefail
