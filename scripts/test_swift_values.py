@@ -16,6 +16,7 @@
 
 import hashlib
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -460,6 +461,20 @@ class FlagsTest(unittest.TestCase):
             self.assertEqual(flags, {"MAINNET": False, "TESTNET": False}, text)
             self.assertIsNotNone(problem, text)
 
+    def test_an_unknown_key_or_network_is_a_problem_and_all_off(self):
+        for text in ('{"OHTTP": {"PQ_ENABLED_MAINNET": true}}', '{"ohttp": {"PQ_ENABLED_MAINNET": true}, "ohtp": {}}',
+                     '{"_comments": "x", "ohttp": {"PQ_ENABLED_MAINNET": true}}',
+                     '{"ohttp": {"PQ_ENABLED_MAINNET": true, "PQ_ENABLED_DEVNET": true}}',
+                     '{"ohttp": {"PQ_ENABLED_mainnet": true}}'):
+            flags, problem = self.load(text)
+            self.assertEqual(flags, {"MAINNET": False, "TESTNET": False}, text)
+            self.assertIsNotNone(problem, text)
+
+    def test_the_comment_is_the_only_other_top_level_key(self):
+        self.assertEqual(self.load('{"_comment": "x", "ohttp": {"PQ_ENABLED_MAINNET": true}}'),
+                         ({"MAINNET": True, "TESTNET": False}, None))
+        self.assertEqual(self.load('{"_comment": "x"}'), ({"MAINNET": False, "TESTNET": False}, None))
+
     def test_post_quantum_enabled_needs_the_switch_and_the_v2_group(self):
         self.assertEqual(swift_values.post_quantum_enabled(ON, EXAMPLE), ON)
         self.assertEqual(swift_values.post_quantum_enabled(None, EXAMPLE), {"MAINNET": False, "TESTNET": False})
@@ -467,6 +482,54 @@ class FlagsTest(unittest.TestCase):
                          {"MAINNET": False, "TESTNET": True})
         partial = {n: v for n, v in EXAMPLE.items() if n != pq("PQ_FLOOR")}
         self.assertEqual(swift_values.post_quantum_enabled(ON, partial), {"MAINNET": False, "TESTNET": True})
+
+
+class FlagsCommandTest(unittest.TestCase):
+    """generate, optional-summary and flags-env on a copy of the tree with its own config/flags.json."""
+
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        root = self.folder.name
+        os.makedirs(os.path.join(root, "scripts"))
+        os.makedirs(os.path.join(root, "config"))
+        shutil.copy(SCRIPT, os.path.join(root, "scripts", "swift_values.py"))
+        self.script = os.path.join(root, "scripts", "swift_values.py")
+        self.flags = os.path.join(root, "config", "flags.json")
+        self.output = os.path.join(root, "out", "EncodedValues.generated.swift")
+
+    def run_script(self, args, env=None, flags=None):
+        if flags is not None:
+            with open(self.flags, "w") as handle:
+                handle.write(flags)
+        return subprocess.run([sys.executable, "-B", self.script, *args], env={"PATH": os.environ["PATH"], **(env or {})},
+                              capture_output=True, text=True)
+
+    def test_a_misspelled_group_fails_every_command(self):
+        for args, env in ((["generate", "--mode", "example", "--output", self.output], None),
+                          (["generate", "--mode", "release", "--output", self.output], EXAMPLE),
+                          (["optional-summary"], EXAMPLE), (["flags-env"], None)):
+            result = self.run_script(args, env, '{"OHTTP": {"PQ_ENABLED_MAINNET": true}}')
+            self.assertNotEqual(result.returncode, 0, args)
+            self.assertIn("unknown top-level key OHTTP", result.stderr, args)
+        self.assertFalse(os.path.exists(self.output))
+
+    def test_an_unknown_network_fails_generate(self):
+        result = self.run_script(["generate", "--mode", "example", "--output", self.output], None,
+                                 '{"ohttp": {"PQ_ENABLED_DEVNET": true}}')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("PQ_ENABLED_DEVNET", result.stderr)
+        self.assertFalse(os.path.exists(self.output))
+
+    def test_flags_env_prints_the_switches_as_written(self):
+        result = self.run_script(["flags-env"], None, '{"ohttp": {"PQ_ENABLED_TESTNET": true}}')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "export VERIFY_PQ_ENABLED_MAINNET=false\nexport VERIFY_PQ_ENABLED_TESTNET=true\n")
+
+    def test_flags_env_without_the_file_is_off(self):
+        result = self.run_script(["flags-env"])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, "export VERIFY_PQ_ENABLED_MAINNET=false\nexport VERIFY_PQ_ENABLED_TESTNET=false\n")
 
 
 class CommandTest(unittest.TestCase):
