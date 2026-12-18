@@ -1,6 +1,8 @@
 # Changelog
 
 ## [Unreleased]
+
+## 1.4.1
 - ohttp: `config/flags.json` with an unknown top-level key (a misspelled `ohttp` group) now fails the generators
   instead of turning both switches off (unknown `ohttp` keys, an unknown network included, already failed).
 - release: `scripts/verify_release_package.sh` also checks the packaged post-quantum switches against
