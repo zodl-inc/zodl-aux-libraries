@@ -140,10 +140,36 @@ import Testing
         #expect(AppConfig.Ohttp.decode(key: key, network: encoded(without), postQuantumEnabled: true)?.postQuantumEnabled == false)
     }
 
-    @Test func theExampleBuildCarriesTheSwitchOfItsGenerator() {
-        // swift-tests generates the example values: a network with the v2 values and its switch on decodes on.
+    @Test func aBuildWithoutValuesHasBothSwitchesOff() {
+        // The committed tree (generate --mode none): no network and every switch off. With generated values this
+        // checks nothing, so a plain `swift test` passes on both trees.
+        if EncodedValues.mainnet == nil {
+            #expect(EncodedValues.mainnetPostQuantumEnabled == false)
+            #expect(AppConfig.Ohttp.mainnet == nil)
+        }
+        if EncodedValues.testnet == nil {
+            #expect(EncodedValues.testnetPostQuantumEnabled == false)
+            #expect(AppConfig.Ohttp.testnet == nil)
+        }
+    }
+
+    @Test(.enabled(if: EncodedValues.mainnet != nil && EncodedValues.testnet != nil))
+    func aBuildWithValuesCarriesTheSwitchOfItsGenerator() {
+        // Runs only on a tree with generated values (swift-tests generates the example ones). The switch the generator
+        // wrote decodes unchanged; with the example values and config/flags.json on it is on.
         #expect(AppConfig.Ohttp.mainnet?.postQuantumEnabled == EncodedValues.mainnetPostQuantumEnabled)
         #expect(AppConfig.Ohttp.testnet?.postQuantumEnabled == EncodedValues.testnetPostQuantumEnabled)
+    }
+
+    @Test(.enabled(if: EncodedValues.mainnetPostQuantumEnabled || EncodedValues.testnetPostQuantumEnabled))
+    func aSwitchWrittenOnDecodesOn() {
+        // The generator writes a switch on only with the v2 group, so a network whose switch is on decodes on.
+        if EncodedValues.mainnetPostQuantumEnabled {
+            #expect(AppConfig.Ohttp.mainnet?.postQuantumEnabled == true)
+        }
+        if EncodedValues.testnetPostQuantumEnabled {
+            #expect(AppConfig.Ohttp.testnet?.postQuantumEnabled == true)
+        }
     }
 }
 

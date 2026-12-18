@@ -338,6 +338,16 @@ class SwitchesTest(unittest.TestCase):
         self.assertIn("PQ_ENABLED_MAINNET", r.stderr)
         self.assertFalse(os.path.exists(self.kt))
 
+    def test_an_unknown_key_or_network_fails(self):
+        for text in ('{"OHTTP": {"PQ_ENABLED_MAINNET": true, "PQ_ENABLED_TESTNET": true}}',
+                     '{"ohttp": {"PQ_ENABLED_MAINNET": true, "PQ_ENABLED_DEVNET": true}}'):
+            self.write_flags(text)
+            for args in (("kotlin", self.out), ("digest",)):
+                r = run_generator(self.tmp, swift_values.EXAMPLE_VALUES, *args)
+                self.assertNotEqual(r.returncode, 0, (text, args))
+                self.assertIn("Bad config/flags.json: unknown", r.stderr, (text, args))
+            self.assertFalse(os.path.exists(self.kt))
+
     def test_the_digest_covers_the_switches(self):
         off = run_generator(self.tmp, swift_values.EXAMPLE_VALUES, "digest")
         self.write_flags('{"ohttp": {"PQ_ENABLED_TESTNET": true}}')

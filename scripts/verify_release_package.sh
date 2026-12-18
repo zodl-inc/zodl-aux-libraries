@@ -19,7 +19,9 @@
 #
 # Assembles the release form of the package around the given XCFramework and uses it as an app would:
 # a consumer compares the package's values with the APP_CONFIG_OHTTP_* (thirteen required, fourteen optional) and the
-# APP_CONFIG_NEAR_FEE_RECIPIENT of the environment, then builds and links
+# APP_CONFIG_NEAR_FEE_RECIPIENT of the environment, and the post-quantum switch of each network with config/flags.json
+# (on only when the file turns it on and the network's v2 group is set, in the environment and in the package), then
+# builds and links
 # for iOS, the iOS Simulator and macOS (arm64). It prints names only, never a value.
 set -euo pipefail
 
@@ -86,6 +88,20 @@ func differences(_ network: String, _ values: AppConfig.Ohttp.NetworkValues?) ->
     }
 }
 
+// The switch of config/flags.json (VERIFY_PQ_ENABLED_<NET>, from swift_values.py flags-env) is on in the package only
+// with the network's v2 group: set in the environment, and decoded non-empty from the package.
+func switchDifferences(_ network: String, _ values: AppConfig.Ohttp.NetworkValues?) -> [String] {
+    let environment = ProcessInfo.processInfo.environment
+    let name = "VERIFY_PQ_ENABLED_\(network)"
+    guard let flag = environment[name], flag == "true" || flag == "false" else { return [name] }
+    let v2Group = ["SIGNING_PUBKEY_V2_ED25519", "SIGNING_PUBKEY_PQ", "MIN_SIGNING_GENERATION", "PQ_FLOOR"]
+    let expected = flag == "true" && v2Group.allSatisfy { !(environment["APP_CONFIG_OHTTP_\($0)_\(network)"] ?? "").isEmpty }
+    let packaged = values?.postQuantumEnabled ?? false
+    let packagedGroup = [values?.signingPublicKeyV2Ed25519, values?.signingPublicKeyPQ, values?.minSigningGeneration,
+                         values?.pqFloor].allSatisfy { !($0 ?? "").isEmpty }
+    return packaged == expected && (!packaged || packagedGroup) ? [] : ["postQuantumEnabled \(network)"]
+}
+
 func sharedDifferences() -> [String] {
     let name = "APP_CONFIG_OHTTP_INDEPENDENT_RELAY_URL_SHA256"
     let expected = ProcessInfo.processInfo.environment[name] ?? ""
@@ -99,6 +115,7 @@ func nearDifferences() -> [String] {
 }
 
 let differing = differences("MAINNET", AppConfig.Ohttp.mainnet) + differences("TESTNET", AppConfig.Ohttp.testnet)
+    + switchDifferences("MAINNET", AppConfig.Ohttp.mainnet) + switchDifferences("TESTNET", AppConfig.Ohttp.testnet)
     + sharedDifferences() + nearDifferences()
 if differing.isEmpty {
     print("values match")
@@ -123,6 +140,11 @@ public func hasNearFeeRecipient() -> Bool {
     AppConfig.Near.feeRecipient != nil
 }
 SWIFT
+
+# The switches as written in config/flags.json (not secret); fails on a bad file.
+FLAGS_ENV="$(python3 "$ROOT/scripts/swift_values.py" flags-env)"
+eval "$FLAGS_ENV"
+export VERIFY_PQ_ENABLED_MAINNET VERIFY_PQ_ENABLED_TESTNET
 
 cd "$WORK/consumer"
 swift run verify-values
